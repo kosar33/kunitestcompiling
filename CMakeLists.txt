@@ -56,7 +56,11 @@ if(KUNI_PORTABLE_TESTS_ONLY)
         message(FATAL_ERROR "KUNI_PORTABLE_TESTS_ONLY requires BUILD_TESTING=ON")
     endif()
     auib_import(aui https://github.com/aui-framework/aui
-            COMPONENTS core json
+            # AUI rc.33's json benchmark helper links aui::curl when the
+            # source dependencies are built (notably on Windows without
+            # precompiled AUI packages).  Keep that helper's dependency graph
+            # complete while the portable Kuni target itself remains small.
+            COMPONENTS core json curl
             VERSION ${AUI_VERSION})
     include(cmake/KuniPortableTests.cmake)
     if(KUNI_BUILD_ALLOCATION_BENCHMARK)

@@ -14,7 +14,6 @@
 #include "AUI/Image/jpg/JpgImageLoader.h"
 #include "AUI/Util/kAUI.h"
 
-
 static constexpr auto LOG_TAG = "llmui::video";
 
 #if KUNI_USE_FFMPEG
@@ -343,7 +342,13 @@ AFuture<AVector<llmui::Frame>> llmui::videoFrames(std::span<const IOpenAIChat::M
                     AByteBuffer buf;
                     int64_t pos = 0;  // current write cursor
 
+                    // FFmpeg 6 exposes a mutable write callback, while
+                    // FFmpeg 7+ uses a const buffer.
+#if LIBAVFORMAT_VERSION_MAJOR < 61
+                    static int writePacket(void* opaque, uint8_t* src, int size) {
+#else
                     static int writePacket(void* opaque, const uint8_t* src, int size) {
+#endif
                         auto* self = static_cast<AvioMemCtx*>(opaque);
                         size_t end = static_cast<size_t>(self->pos) + static_cast<size_t>(size);
                         if (end > self->buf.capacity()) {

@@ -50,6 +50,32 @@ include(aui.boot.cmake)
 set(AUI_COROUTINES ON CACHE BOOL "Use C++20 coroutines")
 auib_mark_var_forwardable(AUI_COROUTINES)
 
+# AFuture's inline template symbols can also come from libaui.core. TSan must
+# observe its atomic synchronization on both sides of the callback handoff.
+# Explicit CMAKE_ARGS give this AUI build a different Boot cache identity.
+set(_kuni_aui_instrumentation_args)
+set(_kuni_original_C_flags "${CMAKE_C_FLAGS}")
+set(_kuni_original_CXX_flags "${CMAKE_CXX_FLAGS}")
+if(KUNI_SANITIZER STREQUAL "thread")
+    set(AUIB_NO_PRECOMPILED ON)
+    foreach(_kuni_flag C CXX EXE_LINKER SHARED_LINKER)
+        set(_kuni_flags "-fsanitize=thread")
+        if(_kuni_flag MATCHES "^(C|CXX)$")
+            string(APPEND _kuni_flags " -fno-omit-frame-pointer")
+        endif()
+        if(NOT "${CMAKE_${_kuni_flag}_FLAGS}" STREQUAL "")
+            set(_kuni_flags "${CMAKE_${_kuni_flag}_FLAGS} ${_kuni_flags}")
+        endif()
+        list(APPEND _kuni_aui_instrumentation_args "-DCMAKE_${_kuni_flag}_FLAGS=${_kuni_flags}")
+        if(_kuni_flag MATCHES "^(C|CXX)$")
+            # Boot also appends root compiler flags after explicit CMAKE_ARGS.
+            # Temporarily forward the same value, then restore before Kuni targets.
+            set(CMAKE_${_kuni_flag}_FLAGS "${_kuni_flags}")
+        endif()
+    endforeach()
+    list(APPEND _kuni_aui_instrumentation_args "-DAUI_CATCH_UNHANDLED=OFF")
+endif()
+
 # Portable tests use the same AUI version and application headers, without TDLib,
 # the desktop event loop, network clients, or a platform FileWatcher.
 if(KUNI_PORTABLE_TESTS_ONLY)
@@ -62,7 +88,10 @@ if(KUNI_PORTABLE_TESTS_ONLY)
             # precompiled AUI packages).  Keep that helper's dependency graph
             # complete while the portable Kuni target itself remains small.
             COMPONENTS core json curl
+            CMAKE_ARGS ${_kuni_aui_instrumentation_args}
             VERSION ${AUI_VERSION})
+    set(CMAKE_C_FLAGS "${_kuni_original_C_flags}")
+    set(CMAKE_CXX_FLAGS "${_kuni_original_CXX_flags}")
     include(cmake/KuniPortableTests.cmake)
     if(KUNI_BUILD_ALLOCATION_BENCHMARK)
         include(cmake/KuniAllocationBenchmark.cmake)
@@ -73,7 +102,10 @@ endif()
 # import AUI
 auib_import(aui https://github.com/aui-framework/aui
         COMPONENTS core json curl crypt image views
+        CMAKE_ARGS ${_kuni_aui_instrumentation_args}
         VERSION ${AUI_VERSION})
+set(CMAKE_C_FLAGS "${_kuni_original_C_flags}")
+set(CMAKE_CXX_FLAGS "${_kuni_original_CXX_flags}")
 
 
 auib_import(toml11 https://github.com/ToruNiina/toml11

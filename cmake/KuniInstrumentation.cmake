@@ -34,5 +34,6 @@ function(kuni_instrument_target target)
     endif()
 endfunction()
 
-# Deliberately do not set global CMAKE_*_FLAGS or forward these flags through
-# AUI.Boot. Cached third-party libraries remain a separate instrumentation domain.
+# Kuni flags stay target-scoped. The root AUI import passes explicit source-build
+# flags for thread mode; other cached libraries remain a separate instrumentation
+# domain.

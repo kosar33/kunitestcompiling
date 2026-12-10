@@ -110,8 +110,13 @@ cmake --build --preset portable
 ctest --preset portable
 ```
 
-Sanitizers and coverage are target-scoped and must use separate build trees.
-They do not instrument AUI.Boot's cached third-party libraries. Address plus
+Sanitizers and coverage must use separate build trees. Kuni's flags are
+target-scoped. ThreadSanitizer also builds the pinned AUI from source with
+instrumentation and a separate AUI.Boot cache identity: cached uninstrumented
+AFuture template instantiations can otherwise hide atomic synchronization from
+TSan even when Kuni's own header instantiations are instrumented. No reports are
+suppressed. Other cached third-party dependencies are not guaranteed to be
+instrumented. Address plus
 Undefined Behavior Sanitizer uses `-fno-sanitize-recover=all` and frame
 pointers; the CTest preset requests LeakSanitizer (`detect_leaks=1`) where the
 platform runtime provides it. ThreadSanitizer is a separate mode and is not

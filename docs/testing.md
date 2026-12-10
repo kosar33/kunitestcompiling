@@ -35,9 +35,21 @@ The `live` suite selects `*Integration*` only. It is not registered unless
 `-DKUNI_ENABLE_LIVE_TESTS=ON` is used, and the Python driver returns CTest's
 skip code (77) when none of the explicit `KUNI_TEST_*` gates is set to `1`.
 The live tests additionally require explicit endpoint/model variables (for
-example `KUNI_LLM_URL` and `KUNI_LLM_MODEL`) and bound their event-loop and
-request timeouts. Set only the service gates and credentials intended for that
-run; do not commit them or put them in an implicit `.env` file.
+example `KUNI_LLM_URL` and `KUNI_LLM_MODEL`) and bounded request timeouts.
+TDLib and video futures have per-operation event-loop deadlines; the watchdog
+stops when a result or exception arrives. Local future-only regressions check
+prompt completion, queued delivery, exceptions and idle-loop timeout without
+using any service. The CTest driver also limits the whole live suite. Set only
+the service gates and credentials intended for that run; do not commit them or
+put them in an implicit `.env` file.
+
+Telegram live tests disable interactive authentication and bound both connection
+and TDLib operations. `PostMessage` additionally requires
+`KUNI_TEST_TELEGRAM_MUTATIONS=1` and an explicit nonzero `KUNI_OWNER_CHAT_ID`;
+it never uses the default owner ID as a mutation target. The read-only
+`GiftMessage` test requires `KUNI_TEST_TELEGRAM_CHAT_ID` and
+`KUNI_TEST_TELEGRAM_MESSAGE_ID` pointing to an accessible gift message. Exact gift
+formatting is checked separately with local TDLib objects and strict mocks.
 
 The optional `kuni.telegram-availability` test is not a TDLib authentication
 test and does not prove that an account can log in. With

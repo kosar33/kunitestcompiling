@@ -154,12 +154,21 @@ TEST_F(LlmuiVideoTest, DisabledHearingSkipsAudioTranscription) {
     }
 }
 
-TEST(LlmuiVideoIntegrationTest, Sticker) {
-    if (!live_tests::enabled("KUNI_TEST_OPENAI") || !live_tests::enabled("KUNI_TEST_VISION"))
-        GTEST_SKIP() << "Requires KUNI_TEST_OPENAI=1 and KUNI_TEST_VISION=1";
+class LlmuiVideoIntegrationTest : public live_tests::Configured {
+protected:
+    void SetUp() override {
+        if (!live_tests::enabled("KUNI_TEST_OPENAI") || !live_tests::enabled("KUNI_TEST_VISION"))
+            GTEST_SKIP() << "Requires KUNI_TEST_OPENAI=1 and KUNI_TEST_VISION=1";
+        configure();
+        requireEndpoint("KUNI_VISION");
+        const_cast<Config&>(config()).capabilityHearing = false;
+    }
+};
+
+TEST_F(LlmuiVideoIntegrationTest, Sticker) {
     auto openAI = _new<OpenAIChatImpl>();
     auto videoPath = TEST_DATA / "sticker.webm";
-    auto frames = util::await_synchronously(llmui::video({}, *openAI, videoPath));
+    auto frames = live_tests::await(llmui::video({}, *openAI, videoPath, "sticker"));
     ALogger::info(LOG_TAG) << "Sticker frames\n:" << frames;
 
     EXPECT_FALSE(frames.empty());
@@ -168,12 +177,14 @@ TEST(LlmuiVideoIntegrationTest, Sticker) {
     EXPECT_FALSE(frames.contains("track=\"audio\""));
 }
 
-TEST(LlmuiVideoIntegrationTest, Video) {
-    if (!live_tests::enabled("KUNI_TEST_OPENAI") || !live_tests::enabled("KUNI_TEST_VISION") || !live_tests::enabled("KUNI_TEST_AUDIO"))
-        GTEST_SKIP() << "Requires KUNI_TEST_OPENAI=1, KUNI_TEST_VISION=1 and KUNI_TEST_AUDIO=1";
+TEST_F(LlmuiVideoIntegrationTest, Video) {
+    if (!live_tests::enabled("KUNI_TEST_AUDIO")) GTEST_SKIP() << "Also requires KUNI_TEST_AUDIO=1";
+    requireEndpoint("KUNI_AUDIO");
+    if (HasFatalFailure()) return;
+    const_cast<Config&>(config()).capabilityHearing = true;
     auto openAI = _new<OpenAIChatImpl>();
     auto videoPath = TEST_DATA / "video.mp4";
-    auto frames = util::await_synchronously(llmui::video({}, *openAI, videoPath));
+    auto frames = live_tests::await(llmui::video({}, *openAI, videoPath));
     ALogger::info(LOG_TAG) << "Video frames\n:" << frames;
 
     EXPECT_FALSE(frames.empty());

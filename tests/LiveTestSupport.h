@@ -2,9 +2,14 @@
 
 #include "ConfigEnvironment.h"
 #include "AUI/Thread/AEventLoop.h"
+#include "AUI/Thread/AFuture.h"
 #include <gtest/gtest.h>
-#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 #include <thread>
+#include <type_traits>
+#include <utility>
 
 namespace live_tests {
 
@@ -90,34 +95,41 @@ protected:
         if (!enabled("KUNI_TEST_TELEGRAM"))
             GTEST_SKIP() << "Opt in with KUNI_TEST_TELEGRAM=1 and explicit Telegram credentials";
         configure();
+        auto& cfg = const_cast<Config&>(config());
+        cfg.telegramInteractiveAuth = false;
+        cfg.telegramAuthTimeoutSecs = std::chrono::seconds(20);
         requireTelegramCredentials();
         ASSERT_TRUE(config().telegramEnabled) << "Telegram live tests require telegram.enabled=true";
     }
 };
 
-/** Bound every live TDLib operation while continuing to pump its owner event loop. */
+/** Pump the owner event loop until completion/deadline, consuming a successful result. */
 template<typename T>
 T await(const AFuture<T>& future, std::chrono::seconds timeout = std::chrono::seconds(30)) {
-    AEventLoop loop;
-    IEventLoop::Handle handle(&loop);
+    auto loop = std::make_shared<AEventLoop>();
+    IEventLoop::Handle handle(loop.get());
+    future.onFinally([weak = std::weak_ptr(loop)] {
+        if (auto target = weak.lock()) target->notifyProcessMessages();
+    });
     const auto deadline = std::chrono::steady_clock::now() + timeout;
-    std::atomic_bool finished = false;
-    std::thread wakeup([&] {
-        std::this_thread::sleep_until(deadline);
-        if (!finished.load(std::memory_order_acquire)) loop.notifyProcessMessages();
+    std::mutex timerMutex;
+    std::condition_variable_any timer;
+    std::jthread wakeup([&](std::stop_token stop) {
+        std::unique_lock lock(timerMutex);
+        timer.wait_until(lock, stop, deadline, [] { return false; });
+        if (!stop.stop_requested()) loop->notifyProcessMessages();
     });
     while (!future.hasResult()) {
-        loop.iteration();
         if (std::chrono::steady_clock::now() >= deadline) {
-            finished.store(true, std::memory_order_release);
-            wakeup.join();
             future.cancel();
             throw AException("Live operation exceeded its time limit (request details redacted)");
         }
+        loop->iteration();
     }
-    finished.store(true, std::memory_order_release);
-    loop.notifyProcessMessages();
-    wakeup.join();
-    return *future;
+    if constexpr (std::is_void_v<T>) {
+        future.get();
+    } else {
+        return std::move(*future);
+    }
 }
 } // namespace live_tests

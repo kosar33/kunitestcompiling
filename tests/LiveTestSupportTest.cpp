@@ -54,6 +54,14 @@ TEST(LiveTestAwait, AcceptsVoidAndMoveOnlyResults) {
     EXPECT_EQ(*result, 29);
 }
 
+TEST(LiveTestAwait, RegistrationCanRaceWithProducerCompletion) {
+    for (int value = 0; value < 32; ++value) {
+        AFuture<int> future;
+        std::jthread producer([future, value] { future.supplyValue(value); });
+        EXPECT_EQ(live_tests::await(future, 5s), value);
+    }
+}
+
 TEST(LiveTestAwait, WakesIdleEventLoopAndCancelsAtDeadline) {
     AFuture<int> future;
     const auto started = std::chrono::steady_clock::now();

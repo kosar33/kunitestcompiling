@@ -108,9 +108,23 @@ template<typename T>
 T await(const AFuture<T>& future, std::chrono::seconds timeout = std::chrono::seconds(30)) {
     auto loop = std::make_shared<AEventLoop>();
     IEventLoop::Handle handle(loop.get());
-    future.onFinally([weak = std::weak_ptr(loop)] {
+    const auto notify = [weak = std::weak_ptr(loop)] {
         if (auto target = weak.lock()) target->notifyProcessMessages();
-    });
+    };
+    // AUI rc.33's public hasResult()/onFinally() perform unlocked lookaheads.
+    // Observe and register under the same mutex used by supplyValue/Exception.
+    auto& inner = future.inner()->ptr();
+    {
+        std::unique_lock lock(inner->mutex);
+        if (!inner->hasResult()) {
+            inner->addOnSuccessCallback([notify](const auto&...) { notify(); });
+            inner->addOnErrorCallback([notify](const auto&) { notify(); });
+        }
+    }
+    const auto ready = [&] {
+        std::unique_lock lock(inner->mutex);
+        return inner->hasResult();
+    };
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::mutex timerMutex;
     std::condition_variable_any timer;
@@ -119,7 +133,7 @@ T await(const AFuture<T>& future, std::chrono::seconds timeout = std::chrono::se
         timer.wait_until(lock, stop, deadline, [] { return false; });
         if (!stop.stop_requested()) loop->notifyProcessMessages();
     });
-    while (!future.hasResult()) {
+    while (!ready()) {
         if (std::chrono::steady_clock::now() >= deadline) {
             future.cancel();
             throw AException("Live operation exceeded its time limit (request details redacted)");

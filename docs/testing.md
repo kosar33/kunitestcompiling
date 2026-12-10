@@ -15,11 +15,14 @@ run in which every test was skipped.
 Clang 23 rejects rc.33's zero-argument signal emission: the namespace-level
 `ASignalInvokable` concept cannot access `ASignal::invokeSignal`, which friends
 `AObject` only. `KuniAuiCompatibility.cmake` evaluates that same requirement in
-the friend class instead. It generates one header overlay in the build directory
-for Kuni targets compiled with Clang 23+, checks the reviewed original header's
-SHA256, and leaves the AUI version and shared dependency cache unchanged. Signal
-dispatch and object layout remain the same. A different header is a configure
-error, so an AUI upgrade requires reviewing and retiring this compatibility fix.
+the friend class instead. It generates header overlays in the build directory
+for Kuni targets compiled with Clang 23+, checks the reviewed original headers'
+SHA256, and leaves the AUI version and shared dependency cache unchanged.
+The `ATimer` overlay redirects its sibling includes through the same include
+root, preventing a second `AObject` definition. Regression tests cover both
+signal-first and timer-first include order. Signal dispatch and object layout
+remain the same. A different header is a configure error, so an AUI upgrade
+requires reviewing and retiring this compatibility fix.
 
 The `local` suite sets every service gate (`KUNI_TEST_TELEGRAM`,
 `KUNI_TEST_TELEGRAM_MUTATIONS`, `KUNI_TEST_OPENAI`, `KUNI_TEST_VISION`,

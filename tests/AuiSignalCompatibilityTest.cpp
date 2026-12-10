@@ -1,4 +1,5 @@
 #include <AUI/Common/ASignal.h>
+#include <AUI/Common/ATimer.h>
 #include <gtest/gtest.h>
 
 namespace {

@@ -6,6 +6,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/KuniCTest.cmake")
 _aui_import_gtest()
 add_executable(KuniPortableTests
         tests/AuiSignalCompatibilityTest.cpp
+        tests/AuiTimerCompatibilityTest.cpp
         tests/CosineSimilarityUnitTest.cpp
         tests/JsonUtilsUnitTest.cpp
         tests/TimeAgoUnitTest.cpp

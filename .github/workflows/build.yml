@@ -76,7 +76,7 @@ jobs:
           python3 -B tools/validation/collect_sse_evidence.py
           --allocation build/bin/KuniSseAllocation --timing build/bin/KuniSseTiming
           --output build/validation/sse-evidence.json
-      - name: Pack portable application
+      - name: Pack application archive
         shell: bash
         run: |
           packaging=AUI_PORTABLE_TGZ
@@ -84,6 +84,38 @@ jobs:
           cmake -S . -B build -DAUI_APP_PACKAGING="$packaging"
           cmake --build build --parallel 2 --target kuni
           cpack --config build/CPackConfig.cmake -C RelWithDebInfo -B build/artifacts
+      - name: Verify unpacked application archive on runner
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archives=("$GITHUB_WORKSPACE"/build/artifacts/*.tar.gz "$GITHUB_WORKSPACE"/build/artifacts/*.zip)
+          if [[ ${#archives[@]} != 1 ]]; then
+            echo "Expected exactly one application archive" >&2
+            exit 1
+          fi
+          unpacked=$(mktemp -d "$RUNNER_TEMP/kuni-package.XXXXXX")
+          (cd "$unpacked" && cmake -E tar xf "${archives[0]}")
+          executable=$(python3 - "$unpacked" <<'PY'
+          from pathlib import Path
+          import os
+          import sys
+          pattern = "Kuni.app/Contents/MacOS/Kuni" if sys.platform == "darwin" else "bin/kuni"
+          candidates = [p for p in Path(sys.argv[1]).rglob(pattern) if p.is_file()]
+          if len(candidates) != 1 or not os.access(candidates[0], os.X_OK):
+              raise SystemExit("Expected one executable in the unpacked archive")
+          print(candidates[0])
+          PY
+          )
+          python3 -B tools/validation/hot_reload_smoke.py --executable "$executable" \
+            --artifact-dir build/validation/package-hot-reload --timeout 30
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            otool -L "$executable" > build/validation/package-runtime-libraries.txt
+            otool -l "$executable" > build/validation/package-load-commands.txt
+            plutil -lint "$(dirname "$executable")/../Info.plist"
+          else
+            readelf -d "$executable" > build/validation/package-dynamic.txt
+            ldd "$executable" > build/validation/package-runtime-libraries.txt
+          fi
       - name: Upload application package
         uses: actions/upload-artifact@v4
         with:

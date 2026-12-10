@@ -161,6 +161,19 @@ python3 -B tools/validation/hot_reload_smoke.py \
   --artifact-dir build/validation/hot-reload
 ```
 
+## Application archives
+
+Full Linux and macOS jobs produce a TGZ archive and a ZIP application bundle,
+respectively. These packages require a compatible OS and architecture plus the
+external runtime libraries used by the runner, including FFmpeg. With the current
+static AUI build, the pinned packaging macros do not bundle those system libraries;
+`AUI_INSTALL_RUNTIME_DEPENDENCIES=TRUE` does not make these archives self-contained.
+CI extracts the generated archive outside the build tree, requires exactly one
+executable, and repeats the native hot-reload and graceful-shutdown check. It also
+records ELF or Mach-O runtime library requirements in the validation artifact.
+That smoke test runs on the build runner, where the dependencies are already
+installed; it does not establish clean-machine compatibility.
+
 ## Allocation and timing evidence
 
 The optional `allocation-evidence` preset builds two copies of the actual

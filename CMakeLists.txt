@@ -42,6 +42,7 @@ else()
 endif()
 
 set(AUI_VERSION v8.0.0-rc.33)
+include(cmake/KuniAuiCompatibility.cmake)
 
 # Use AUI.Boot
 include(aui.boot.cmake)
@@ -100,6 +101,7 @@ auib_import(Td https://github.com/tdlib/td
 
 aui_executable(${PROJECT_NAME})
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_20)
+kuni_apply_aui_compatibility(${PROJECT_NAME})
 
 # Link required libs
 aui_link(${PROJECT_NAME} PUBLIC
@@ -125,6 +127,7 @@ if(BUILD_TESTING)
 endif()
 kuni_instrument_target(${PROJECT_NAME})
 if(TARGET Tests)
+    kuni_apply_aui_compatibility(Tests)
     kuni_instrument_target(Tests)
     include(cmake/KuniCTest.cmake)
     kuni_register_tests(Tests kuni.local)

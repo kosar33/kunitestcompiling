@@ -138,7 +138,7 @@ It is possible to inspire Kuni to share past conversations with other people.
 ## Build Instructions
 
 ### Prerequisites
-- **CMake 3.18+**
+- **CMake 3.22+**
 - **C++20+coroutines compatible compiler** (GCC 15+, Clang 20+, MSVC 19.28+)
 - **Git** for fetching dependencies
 - **Docker & Docker Compose** (for AI services)
@@ -293,7 +293,8 @@ max_context_messages = 2
 max_output_tokens = 500
 ```
 
-Retry delays are in seconds. `llm_retry_max_attempts` counts the initial request; 0 or 1 disables retries.
+Retry delays are in seconds. `llm_retry_max_attempts` accepts 1–20 attempts, including the initial request;
+set it to 1 to disable retries.
 HTTP 429, 5xx and transport errors can be retried before any streaming response event has been received.
 A partially delivered response is never replayed. Other HTTP errors retain their status and response body.
 
@@ -456,11 +457,26 @@ Client  ──POST /v1/chat/completions──►  Proxy
 
 ### Configuration
 
-Enable `PROXY_ENABLED` in config.
+Enable the proxy in `config.toml`:
+
+```toml
+[capabilities.proxy]
+enabled = true
+bind_address = "127.0.0.1"
+port = 10434
+```
 
 #### Standalone mode (No Telegram)
 
-If you just want to use Kuni as a local RAG proxy for your IDE without dealing with Telegram accounts, set `telegram_enabled = false` in `config.toml`. Kuni will bypass TDLib initialization and spin up the proxy server directly on port 10434. 
+To use Kuni as a local RAG proxy for your IDE, enable the proxy as above and add:
+
+```toml
+[general]
+telegram_enabled = false
+```
+
+Kuni then bypasses TDLib initialization and starts the proxy on the configured
+address and port. Configure the LLM and embedding endpoints for your deployment.
 
 #### VS Code GitHub Copilot.
 

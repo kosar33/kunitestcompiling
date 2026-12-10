@@ -7,6 +7,7 @@
 #include "prompts.h"
 #include "video.h"
 #include "AUI/IO/AFileInputStream.h"
+#include "AUI/Image/AImage.h"
 #include "AUI/Util/kAUI.h"
 
 static constexpr auto LOG_TAG = "llmui::image";

@@ -15,6 +15,7 @@
 #include "AUI/Curl/AFormMultipart.h"
 #include "AUI/IO/AEOFException.h"
 #include "AUI/IO/AFileOutputStream.h"
+#include "AUI/Image/AImage.h"
 #include "AUI/Image/jpg/JpgImageLoader.h"
 #include "AUI/Json/Conversion.h"
 #include "AUI/Logging/ALogger.h"

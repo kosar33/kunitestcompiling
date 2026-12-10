@@ -11,6 +11,7 @@
 #include "prompts.h"
 #include "AUI/IO/AFileInputStream.h"
 #include "AUI/IO/AFileOutputStream.h"
+#include "AUI/Image/AImageView.h"
 #include "AUI/Image/jpg/JpgImageLoader.h"
 #include "AUI/Util/kAUI.h"
 

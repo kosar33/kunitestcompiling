@@ -1,13 +1,15 @@
 #pragma once
 #include <valarray>
 
-#include "AUI/Image/AImage.h"
 #include "AUI/Json/AJson.h"
 #include "AUI/Thread/AFuture.h"
 #include "AUI/Util/APreprocessor.h"
 #include "config.h"
 #include "AUI/Common/AProperty.h"
+#include "AUI/Common/AByteBuffer.h"
 #include "AUI/Common/AByteBufferView.h"
+
+class AImageView;
 
 /**
  * @brief Abstract interface for OpenAI-compatible chat API clients.

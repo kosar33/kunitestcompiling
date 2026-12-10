@@ -10,6 +10,7 @@
 #include "AUI/Thread/AEventLoop.h"
 #include "AUI/IO/AFileOutputStream.h"
 #include "AUI/IO/AFileInputStream.h"
+#include "AUI/Image/AImage.h"
 #include "AUI/Image/png/PngImageLoader.h"
 #include "util/await_synchronously.h"
 

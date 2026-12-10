@@ -10,6 +10,7 @@
 #include "config.h"
 #include "util/cosine_similarity.h"
 #include "AUI/IO/AFileInputStream.h"
+#include "AUI/Image/AImage.h"
 #include "util/await_synchronously.h"
 
 static constexpr auto SYSTEM_PROMPT = R"(

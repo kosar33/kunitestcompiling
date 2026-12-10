@@ -9,7 +9,9 @@ add_executable(KuniPortableTests
         tests/AuiTimerCompatibilityTest.cpp
         tests/CosineSimilarityUnitTest.cpp
         tests/JsonUtilsUnitTest.cpp
+        tests/LiveTestSupportTest.cpp
         tests/TimeAgoUnitTest.cpp
+        tests/TuiStreamingTest.cpp
         tests/TyposUnitTest.cpp
         tests/MessageEditTrackerTest.cpp
         tests/OpenAIEventDecoderTest.cpp

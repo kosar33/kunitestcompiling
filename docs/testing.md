@@ -38,8 +38,11 @@ The live tests additionally require explicit endpoint/model variables (for
 example `KUNI_LLM_URL` and `KUNI_LLM_MODEL`) and bounded request timeouts.
 TDLib and video futures have per-operation event-loop deadlines; the watchdog
 stops when a result or exception arrives. Local future-only regressions check
-prompt completion, queued delivery, exceptions and idle-loop timeout without
-using any service. The CTest driver also limits the whole live suite. Set only
+prompt completion, queued delivery, concurrent completion/registration, exceptions
+and idle-loop timeout without using any service. These regressions also run in
+the portable sanitizer jobs. The adapter registers callbacks and reads completion
+under the pinned AFuture's mutex because rc.33's public lookaheads are unlocked.
+The CTest driver also limits the whole live suite. Set only
 the service gates and credentials intended for that run; do not commit them or
 put them in an implicit `.env` file.
 
@@ -123,8 +126,9 @@ does not compile this signal handler.
 ## Windows boundary
 
 Windows CI runs `KuniPortableTests`, which links real Kuni unit sources for
-JSON, Unicode/time formatting, retry/SSE decoding, message tracking, and the
-environment parser. Windows additionally sets `AUIB_NO_PRECOMPILED=ON` so AUI
+JSON, Unicode/time formatting, retry/SSE decoding, message tracking, the
+environment parser, terminal streaming, and bounded future waiting. Windows
+additionally sets `AUIB_NO_PRECOMPILED=ON` so AUI
 and GoogleTest are built with the runner's MSVC toolset; otherwise a cached
 binary built by a different MSVC STL can fail at link time on `__std_*` symbols.
 It is a genuine C++ target and CTest run, not a configure probe. The full desktop target deliberately fails at configure time on Windows

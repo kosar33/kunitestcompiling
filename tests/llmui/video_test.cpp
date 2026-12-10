@@ -49,11 +49,27 @@ static AArc<IOpenAIChat::StreamingResponse> makeStreamingTextResponse(AString co
 
 static constexpr auto LOG_TAG = "LLmuiVideoTest";
 
-TEST(LlmuiVideoTest, Sticker) {
+class LlmuiVideoTest : public testing::Test {
+protected:
+    void SetUp() override {
+        mPreviousHearing = config().capabilityHearing;
+        const_cast<Config&>(config()).capabilityHearing = true;
+    }
+
+    void TearDown() override {
+        const_cast<Config&>(config()).capabilityHearing = mPreviousHearing;
+    }
+
+private:
+    bool mPreviousHearing = false;
+};
+
+TEST_F(LlmuiVideoTest, Sticker) {
     auto openAI = _new<OpenAIMock>();
     EXPECT_CALL(*openAI, chatStreaming(testing::_, testing::_))
         .Times(AtLeast(3))
         .WillRepeatedly(Return(makeStreamingTextResponse("A test image with a cute cat.")));
+    EXPECT_CALL(*openAI, transcribeAudio(testing::_, testing::_)).Times(0);
 
     auto videoPath = TEST_DATA / "sticker.webm";
     auto frames = util::await_synchronously(llmui::videoFrames({}, *openAI, videoPath, /*isSticker=*/true));
@@ -71,7 +87,7 @@ TEST(LlmuiVideoTest, Sticker) {
     ALogger::info(LOG_TAG) << "Sticker frames: " << frames.size();
 }
 
-TEST(LlmuiVideoTest, Video) {
+TEST_F(LlmuiVideoTest, Video) {
     auto openAI = _new<OpenAIMock>();
     EXPECT_CALL(*openAI, chatStreaming(testing::_, testing::_))
         .Times(AtLeast(3))
@@ -120,6 +136,22 @@ TEST(LlmuiVideoTest, Video) {
 
     ALogger::info(LOG_TAG) << "Video frames total: " << frames.size()
                            << " (video=" << (frames.size() - audioCount) << ", audio=" << audioCount << ")";
+}
+
+TEST_F(LlmuiVideoTest, DisabledHearingSkipsAudioTranscription) {
+    const_cast<Config&>(config()).capabilityHearing = false;
+    auto openAI = _new<OpenAIMock>();
+    EXPECT_CALL(*openAI, chatStreaming(testing::_, testing::_))
+        .Times(AtLeast(3))
+        .WillRepeatedly(Return(makeStreamingTextResponse("A local video frame.")));
+    EXPECT_CALL(*openAI, transcribeAudio(testing::_, testing::_)).Times(0);
+
+    const auto frames = util::await_synchronously(llmui::videoFrames({}, *openAI, TEST_DATA / "video.mp4"));
+    ASSERT_FALSE(frames.empty());
+    for (const auto& frame : frames) {
+        EXPECT_EQ(frame.track, "video");
+        EXPECT_FALSE(frame.contents.empty());
+    }
 }
 
 TEST(LlmuiVideoIntegrationTest, Sticker) {

@@ -7,6 +7,7 @@
 #include "AUI/IO/APath.h"
 #include "AUI/Logging/ALogger.h"
 #include "util/FileWatcher.h"
+#include "util/config_toml.h"
 #include "AUI/Util/kAUI.h"
 
 template <>
@@ -346,7 +347,7 @@ static const std::unordered_map<AStringView, AStringView> CONFIG_COMMENTS = {
     { "misc.llm_retry_initial_delay",
       "Initial retry delay in seconds for HTTP 429, 5xx and transport errors before any stream output." },
     { "misc.llm_retry_max_delay", "Maximum retry delay in seconds." },
-    { "misc.llm_retry_max_attempts", "Maximum total request attempts, including the first. 0 or 1 disables retries." },
+    { "misc.llm_retry_max_attempts", "Maximum total request attempts (1..20), including the first. 1 disables retries." },
     { "misc.llm_retry_multiplier", "Exponential retry delay multiplier; must be finite and at least 1." },
     { "misc.file_logs_enabled",
       "Save LLM request/response JSON to logs/ and last_query.json. Console logging is independent." },
@@ -544,24 +545,8 @@ static toml::ordered_value& findOrEmplaceEmpty(toml::ordered_value& root, AStrin
     return *cur;
 }
 
-static void formatTable(toml::ordered_value& toml) {
-    if (!toml.is_table()) {
-        return;
-    }
-    if (toml.comments().empty()) {
-        toml.as_table_fmt().fmt = toml::table_format::dotted;
-    }
-    for (auto& i : toml.as_table()) {
-        formatTable(i.second);
-    }
-}
-
 static void save(toml::ordered_value toml) {
-    for (auto& i : toml.as_table()) {
-        // just a stylistic choice to flatten multilayered tables.
-        formatTable(i.second);
-    }
-
+    util::formatConfigToml(toml);
     AString formatted = toml::format<toml::ordered_type_config>(toml);
     formatted.replaceAll("#{}"_format(REPLACE_ME_WITH_NEWLINE_SHITFIX), "");
     AFileOutputStream(CONFIG_TOML) << formatted;

@@ -93,14 +93,13 @@ tests do not establish native console behavior.
 
 ## Application command/status integration
 
-The current entry point has a background `std::cin.get()` that treats Enter or EOF as shutdown. For service execution,
-only start an input loop when stdin is an interactive terminal. Use explicit `/quit` for shutdown and keep process
-signals available for service mode. Telegram authentication also uses stdin, so hand control to an operator command loop
-only after authentication has completed.
+The entry point starts an operator loop after Telegram authentication, or immediately in standalone mode. On an
+interactive terminal it accepts only explicit `/help`, `/status` and `/quit` commands; a blank line is not a shutdown
+command. On a pipe or file it retains the bounded smoke/service contract and treats EOF/newline as shutdown. Telegram
+authentication keeps stdin until authentication completes, after which the operator loop owns it.
 
-A small `/help`, `/status`, `/quit` loop fits the current append-only interface. `/status` can report Telegram/network
-readiness, model, request/tool phase and uptime using application-owned state. `onResponseAssembling` identifies the
-inference phase and `toolCallFired` provides actual tool-start events; rendering a model proposal alone cannot report
-execution success. Enqueue stateful actions onto the application event loop. If input prompts or a status line are added,
-route logs and model output through one output coordinator so text cannot overwrite an in-progress prompt. These are
-caller recommendations; the streaming renderer owns neither application commands nor lifecycle state.
+`/status` reports the coarse Telegram, application and proxy readiness owned by the entry point. The operator output and
+streaming renderer share `util::terminal::outputMutex()`, so command responses are not interleaved inside a renderer
+update. `onResponseAssembling` identifies the inference phase and `toolCallFired` provides actual tool-start events;
+rendering a model proposal alone cannot report execution success. State-changing actions still belong on the application
+event loop; the current commands are read-only status/help plus bounded shutdown.

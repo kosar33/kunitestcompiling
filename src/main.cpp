@@ -1,4 +1,8 @@
+#include <atomic>
+#include <functional>
+#include <memory>
 #include <random>
+#include <string>
 #include <range/v3/action/insert.hpp>
 #include <range/v3/algorithm/any_of.hpp>
 #include <range/v3/algorithm/max_element.hpp>
@@ -49,7 +53,9 @@
 #include "tools/forward_message.h"
 #include "ui/debug/KuniDebugWindow.h"
 #include "util/is_accessible_from_lockdown.h"
+#include "util/operator_commands.h"
 #include "util/post_message.h"
+#include "util/terminal.h"
 
 #include <range/v3/action/reverse.hpp>
 #include <range/v3/algorithm/contains.hpp>
@@ -827,6 +833,68 @@ AUI_ENTRY {
     _<proxy_server::IProxyServer> proxyServer;
     _<proxy_server::ContextBridge> contextBridge;
     _<TelegramClientImpl> telegram;
+    struct OperatorState {
+        std::atomic_bool telegramReady = false;
+        std::atomic_bool appReady = false;
+        std::atomic_bool operatorLoopStarted = false;
+        std::atomic_bool shuttingDown = false;
+        bool telegramEnabled = false;
+        bool proxyEnabled = false;
+    };
+    auto operatorState = std::make_shared<OperatorState>();
+    operatorState->telegramEnabled = config().telegramEnabled;
+    operatorState->proxyEnabled = config().proxyEnabled;
+
+    const auto requestShutdown = [operatorState] {
+        if (operatorState->shuttingDown.exchange(true)) return;
+        ALogger::info(LOG_TAG) << "Bot is shutting down. Please give some time to dump remaining context";
+        gEventLoop.stop();
+    };
+    const auto startOperatorLoop = [operatorState, requestShutdown](std::function<std::string()> status) {
+        if (operatorState->operatorLoopStarted.exchange(true)) return;
+        const bool interactive = util::terminal::inputIsInteractive();
+        _new<AThread>([interactive, status = std::move(status), requestShutdown] {
+            if (!interactive) {
+                // Keep the bounded pipe/EOF contract used by service smoke checks. Interactive
+                // terminals use explicit commands and do not treat a blank line as shutdown.
+                std::cin.get();
+                requestShutdown();
+                return;
+            }
+
+            {
+                std::lock_guard lock(util::terminal::outputMutex());
+                std::cout << util::operator_commands::helpText() << '\n' << std::flush;
+            }
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                switch (util::operator_commands::parse(line)) {
+                    case util::operator_commands::Action::Help:
+                        {
+                            std::lock_guard lock(util::terminal::outputMutex());
+                            std::cout << util::operator_commands::helpText() << '\n' << std::flush;
+                        }
+                        break;
+                    case util::operator_commands::Action::Status:
+                        {
+                            std::lock_guard lock(util::terminal::outputMutex());
+                            std::cout << status() << '\n' << std::flush;
+                        }
+                        break;
+                    case util::operator_commands::Action::Quit:
+                        requestShutdown();
+                        return;
+                    case util::operator_commands::Action::Unknown:
+                        {
+                            std::lock_guard lock(util::terminal::outputMutex());
+                            std::cout << "Unknown command; use /help" << '\n' << std::flush;
+                        }
+                        break;
+                }
+            }
+            requestShutdown();
+        })->start();
+    };
 
     if (config().telegramEnabled) {
         telegram = _new<TelegramClientImpl>();
@@ -848,6 +916,8 @@ AUI_ENTRY {
                 return;
             auto openAI = _new<OpenAIChatMeasurable>(std::make_unique<OpenAIChatImpl>());
             app = _new<App>(telegram, openAI);
+            operatorState->telegramReady.store(true);
+            operatorState->appReady.store(true);
             async << app->sendNotificationsOnInit();
 
             if (config().proxyEnabled) {
@@ -866,12 +936,12 @@ AUI_ENTRY {
             prometheus = prometheus::setup(app->metricBreadcumbs());
             prometheus->registerOpenAI(*openAI);
             prometheus->registerAppBase(*app);
-            _new<AThread>([] {
-                ALogger::info(LOG_TAG) << "Bot is up and running. Press enter to shutdown gracefully.";
-                std::cin.get();
-                ALogger::info(LOG_TAG) << "Bot is shutting down. Please give some time to dump remaining context";
-                gEventLoop.stop();
-            })->start();
+            ALogger::info(LOG_TAG) << "Bot is up and running.";
+            startOperatorLoop([operatorState] {
+                return "status: telegram=" + std::string(operatorState->telegramReady ? "ready" : "connecting")
+                       + ", app=" + std::string(operatorState->appReady ? "ready" : "starting")
+                       + ", proxy=" + std::string(operatorState->proxyEnabled ? "enabled" : "disabled");
+            });
         });
     } else {
         auto openAI = _new<OpenAIChatMeasurable>(std::make_unique<OpenAIChatImpl>());
@@ -892,12 +962,13 @@ AUI_ENTRY {
         auto dummyBreadcrumbs = _new<MetricsBreadcumbs>();
         prometheus = prometheus::setup(dummyBreadcrumbs);
         prometheus->registerOpenAI(*openAI);
-        _new<AThread>([] {
-            ALogger::info(LOG_TAG) << "Bot is up and running. Press enter to shutdown gracefully.";
-            std::cin.get();
-            ALogger::info(LOG_TAG) << "Bot is shutting down. Please give some time to dump remaining context";
-            gEventLoop.stop();
-        })->start();
+        operatorState->appReady.store(true);
+        ALogger::info(LOG_TAG) << "Bot is up and running.";
+        startOperatorLoop([operatorState] {
+            return "status: telegram=" + std::string(operatorState->telegramEnabled ? "connecting" : "disabled")
+                   + ", app=" + std::string(operatorState->appReady ? "ready" : "starting")
+                   + ", proxy=" + std::string(operatorState->proxyEnabled ? "enabled" : "disabled");
+        });
     }
 
     IEventLoop::Handle h(&gEventLoop);

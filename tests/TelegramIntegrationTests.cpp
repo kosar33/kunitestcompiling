@@ -8,13 +8,20 @@
 
 using TelegramIntegration = live_tests::TelegramIntegration;
 
+TEST_F(TelegramIntegration, AuthenticatesReadOnlyAndClosesCleanly) {
+    auto telegram = _new<TelegramClientImpl>();
+    live_tests::awaitTelegramAuthorization(*telegram);
+    EXPECT_GT(telegram->myId(), 0);
+    live_tests::await(telegram->close(), std::chrono::seconds(20));
+}
+
 TEST_F(TelegramIntegration, PostMessage) {
     if (!live_tests::enabled("KUNI_TEST_TELEGRAM_MUTATIONS"))
         GTEST_SKIP() << "PostMessage is a mutation; opt in with KUNI_TEST_TELEGRAM_MUTATIONS=1";
     const auto chatId = live_tests::environment().integer<int64_t>("KUNI_OWNER_CHAT_ID");
     ASSERT_TRUE(chatId && *chatId != 0) << "PostMessage requires an explicit nonzero KUNI_OWNER_CHAT_ID";
     auto telegram = _new<TelegramClientImpl>();
-    live_tests::await(telegram->waitForConnection());
+    live_tests::awaitTelegramAuthorization(*telegram);
     const auto message = live_tests::await(util::telegramPostMessage(*telegram, *chatId, "Hello"));
     ASSERT_NE(message, nullptr);
     EXPECT_EQ(message->chat_id_, *chatId);
@@ -26,7 +33,7 @@ TEST_F(TelegramIntegration, GiftMessage) {
     ASSERT_TRUE(chatId && *chatId != 0) << "GiftMessage requires an explicit KUNI_TEST_TELEGRAM_CHAT_ID";
     ASSERT_TRUE(messageId && *messageId > 0) << "GiftMessage requires an explicit KUNI_TEST_TELEGRAM_MESSAGE_ID";
     auto telegram = _new<TelegramClientImpl>();
-    live_tests::await(telegram->waitForConnection());
+    live_tests::awaitTelegramAuthorization(*telegram);
     const auto message = live_tests::await(telegram->getMessage(*chatId, *messageId));
     ASSERT_NE(message, nullptr);
     EXPECT_EQ(message->chat_id_, *chatId);

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <optional>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -26,6 +27,11 @@
 #endif
 
 namespace util::terminal {
+
+inline std::mutex& outputMutex() noexcept {
+    static std::mutex mutex;
+    return mutex;
+}
 
 enum class Mode { Auto, Plain, Color };
 
@@ -80,6 +86,16 @@ inline Environment detectEnvironment(std::ostream& output) {
     result.ansiSupported = result.isTty;
 #endif
     return result;
+}
+
+inline bool inputIsInteractive() noexcept {
+#if defined(_WIN32)
+    const auto handle = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD consoleMode = 0;
+    return handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &consoleMode) != 0;
+#else
+    return ::isatty(STDIN_FILENO) == 1;
+#endif
 }
 
 namespace detail {

@@ -29,6 +29,9 @@ protected:
         previous = cfg;
         mConfigured = true;
         applyEnvironment(cfg, environment());
+        // An explicit opt-in allows a human to complete first-time login from a TTY.
+        // CI and ordinary live runs remain noninteractive even if config.toml says otherwise.
+        cfg.telegramInteractiveAuth = environment().enabled("KUNI_TELEGRAM_INTERACTIVE_AUTH");
         cfg.fileLogsEnabled = false;
         cfg.proxyLogsEnabled = false;
         cfg.tuiShowReasoning = false;
@@ -96,8 +99,8 @@ protected:
             GTEST_SKIP() << "Opt in with KUNI_TEST_TELEGRAM=1 and explicit Telegram credentials";
         configure();
         auto& cfg = const_cast<Config&>(config());
-        cfg.telegramInteractiveAuth = false;
-        cfg.telegramAuthTimeoutSecs = std::chrono::seconds(20);
+        cfg.telegramAuthTimeoutSecs = cfg.telegramInteractiveAuth ? std::chrono::seconds(180)
+                                                                  : std::chrono::seconds(20);
         requireTelegramCredentials();
         ASSERT_TRUE(config().telegramEnabled) << "Telegram live tests require telegram.enabled=true";
     }
@@ -145,5 +148,13 @@ T await(const AFuture<T>& future, std::chrono::seconds timeout = std::chrono::se
     } else {
         return std::move(*future);
     }
+}
+
+template<typename Telegram>
+void awaitTelegramAuthorization(const Telegram& telegram) {
+    const auto timeout = environment().enabled("KUNI_TELEGRAM_INTERACTIVE_AUTH")
+                             ? std::chrono::seconds(180)
+                             : std::chrono::seconds(30);
+    await(telegram.waitForAuthorization(), timeout);
 }
 } // namespace live_tests

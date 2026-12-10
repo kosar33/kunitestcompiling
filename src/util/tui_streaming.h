@@ -3,6 +3,7 @@
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <ostream>
 #include <string_view>
@@ -27,6 +28,7 @@ public:
         bool showReasoning = true;
         bool showTiming = true;
         std::optional<util::terminal::Environment> environment;
+        std::mutex* outputMutex = nullptr;
     };
 
     TuiStreamingPrinter() : TuiStreamingPrinter(std::cout, Options{}) {}
@@ -53,6 +55,8 @@ public:
     }
 
     void update(const IOpenAIChat::Response& response) {
+        std::unique_lock<std::mutex> outputLock;
+        if (mOptions.outputMutex) outputLock = std::unique_lock(*mOptions.outputMutex);
         if (mFinished || response.choices.empty()) return;
         const auto& message = response.choices.front().message;
         if (mOptions.showReasoning) {
@@ -81,6 +85,8 @@ public:
     // Explicit finish reports ostream failures; the destructor is a no-throw fallback. Both are
     // idempotent. It is valid to finish an empty response or one interrupted by a transport error.
     void finish() {
+        std::unique_lock<std::mutex> outputLock;
+        if (mOptions.outputMutex) outputLock = std::unique_lock(*mOptions.outputMutex);
         if (mFinished) return;
         mFinished = true;
         finishField(mReasoningContent, Section::ReasoningContent);

@@ -211,6 +211,7 @@ _<IOpenAIChat::StreamingResponse> OpenAIChatImpl::chatStreaming(Params params, I
     auto printer = std::make_shared<TuiStreamingPrinter>(TuiStreamingPrinter::Options {
         .mode = *util::terminal::parseMode(config().tuiMode.bytes()),
         .showReasoning = config().tuiShowReasoning,
+        .outputMutex = &util::terminal::outputMutex(),
     });
     AObject::connect(result->response.changed, AObject::GENERIC_OBSERVER,
                      [printer, weak = result.weak()] {

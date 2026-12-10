@@ -46,8 +46,14 @@ The CTest driver also limits the whole live suite. Set only
 the service gates and credentials intended for that run; do not commit them or
 put them in an implicit `.env` file.
 
-Telegram live tests disable interactive authentication and bound both connection
-and TDLib operations. `PostMessage` additionally requires
+Telegram live tests disable interactive authentication by default and bound both connection
+and TDLib operations. For a manual first login, the private environment may explicitly set
+`KUNI_TELEGRAM_INTERACTIVE_AUTH=1`; the test then allows a bounded 180-second TTY prompt for the
+Telegram code and optional cloud password. Secret prompts disable terminal echo. Never place the
+one-time code in Git or a chat transcript. Without that opt-in, phone/code/password must already be
+in the private environment or the test fails closed. `AuthenticatesReadOnlyAndClosesCleanly` is a
+read-only account connectivity check that does not fetch chats/messages or send anything.
+`PostMessage` additionally requires
 `KUNI_TEST_TELEGRAM_MUTATIONS=1` and an explicit nonzero `KUNI_OWNER_CHAT_ID`;
 it never uses the default owner ID as a mutation target. The read-only
 `GiftMessage` test requires `KUNI_TEST_TELEGRAM_CHAT_ID` and

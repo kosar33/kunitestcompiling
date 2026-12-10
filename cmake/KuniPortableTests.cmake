@@ -16,6 +16,7 @@ add_executable(KuniPortableTests
         tests/MessageEditTrackerTest.cpp
         tests/OpenAIEventDecoderTest.cpp
         tests/EnvironmentTest.cpp
+        tests/OperatorCommandTest.cpp
         src/util/Environment.cpp
         src/util/time_ago.cpp
         src/util/typos.cpp)

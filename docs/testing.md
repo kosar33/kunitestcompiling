@@ -90,58 +90,116 @@ diagnostics.
 `.env.example` lists supported variable names without credential values. Keep a
 filled copy outside Git and point `KUNI_ENV_FILE` at it explicitly.
 
-### One-shot Telegram group creation (manual POSIX operator tool)
+### One-shot Telegram group creation and text smoke (C++/TDLib)
 
-`tools/validation/telegram_create_group.py` is a separate, explicitly confirmed
-mutation runner for the TDLib 1.8.62 JSON API. It is never invoked by CTest or CI.
-It uses an **existing authorized session** only; it cannot ask for a phone, login
-code, password, or provider credential. The only mutation is one
-`createNewBasicGroupChat` request with an empty `user_ids` list. Telegram itself
-creates the normal group-created service event; the runner sends no user message.
-Two read-only requests verify that the returned chat is the requested basic group
-and the account is its creator and sole member. It does not list other chats.
+`InteractiveCreateSelfOnlyGroup` and `InteractiveSelfOnlyGroupTextSmoke` are manual,
+explicitly gated C++ integration tests using `TelegramClientImpl` and typed TDLib
+requests. They are not run by CI or the ordinary local suite. Both require an
+already-authorized session and instantiate `TelegramClientImpl(false)`: if TDLib asks
+for any login input, the test fails closed instead of reading phone/code/password
+from the environment or prompting. The create operation uses an empty participant
+list; after TDLib returns the chat, it verifies chat ID/title/type, creator, active
+membership and the exact one-member list. The text smoke rechecks the same invariants
+immediately before sending its fixed text, then waits for the matching TDLib send
+success/failure update when the returned message is pending. Neither operation lists
+other chats, reads `KUNI_OWNER_CHAT_ID`, or contacts a provider.
+
+Each operation reserves its own owner-only mode-0600 receipt exclusively before
+opening the client, and flushes a pending/may-have-been-sent record before the
+non-idempotent request. Create stores the returned chat ID before verification; text
+stores its message ID and outcome. Existing receipts, even partial or uncertain,
+block another operation; do not delete one, change its path, or use another filename
+as a retry mechanism. A timed-out outer wait leaves the pending receipt intact. This
+is an at-most-one attempt per receipt, not an exactly-once Telegram guarantee. Raw
+TDLib error text is not persisted or printed, and native core dumps are disabled.
+
+Offline C++ fixtures cover request shape, explicit confirmation, pending-before-send,
+group identity/membership and delivery-state handling without loading TDLib or
+contacting Telegram. They do not establish live service success or power-loss
+durability on every filesystem.
 
 ```sh
-python3 -B -m unittest discover -s tools/validation -p 'test_telegram_create_group.py' -v
-# Only after explicit account-owner authorization:
-python3 -B tools/validation/telegram_create_group.py \
-  --env-file /private/kuni/live.env \
-  --tdjson /absolute/path/to/libtdjson.so \
-  --receipt /private/kuni/create-group-once.json \
-  --title 'Kuni interactive test' --confirm-create-group
+# Local C++ regressions; no Telegram access:
+build/release/bin/Tests --gtest_filter='TelegramInteractiveCheck.*'
+
+# Create a new group only if no group-operation receipt exists and you explicitly
+# authorize a new creation. Never replace an existing receipt to force a rerun.
+KUNI_ENV_FILE=/private/kuni/live.env \
+KUNI_TEST_TELEGRAM=1 KUNI_TEST_TELEGRAM_INTERACTIVE=1 KUNI_TEST_TELEGRAM_MUTATIONS=1 \
+KUNI_TEST_TELEGRAM_CONFIRM_CREATE_GROUP=1 \
+KUNI_TEST_TELEGRAM_GROUP_RECEIPT=/private/kuni/create-group-once.json \
+build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractiveCreateSelfOnlyGroup'
+
+# One fixed visible message, only if its existing operation receipt is absent.
+KUNI_ENV_FILE=/private/kuni/live.env \
+KUNI_TEST_TELEGRAM=1 KUNI_TEST_TELEGRAM_INTERACTIVE=1 KUNI_TEST_TELEGRAM_MUTATIONS=1 \
+KUNI_TEST_TELEGRAM_CONFIRM_SEND_TEXT=1 \
+KUNI_TEST_TELEGRAM_GROUP_RECEIPT=/private/kuni/create-group-once.json \
+KUNI_TEST_TELEGRAM_GROUP_TEXT_RECEIPT=/private/kuni/group-text-once.json \
+build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractiveSelfOnlyGroupTextSmoke'
 ```
 
-The environment must be a user-owned regular file with mode `0600`; symlinks are
-rejected. Only API ID/hash and the existing database/files directory fields are
-selected, without shell evaluation. The receipt directory must already exist,
-be user-owned, and not be group/world-writable. The receipt is reserved exclusively
-**before loading TDLib**, then a durable pending marker is flushed before sending
-the create request. The returned `chat_id` is saved immediately, before verification
-or close; the receipt stays `0600`. Every existing receipt, even partial, pending,
-rejected or failed, blocks another run. This is at-most-one attempt **per receipt**,
-not an exactly-once Telegram transaction. Never delete/change the receipt or choose
-another path to work around an uncertain result: inspect Telegram manually first.
+The historical group-create and text receipts already exist in the configured
+private profile. Their operations must not be replayed; the corresponding live test
+will skip when the receipt path already exists.
 
-The operation deadline is 60 seconds plus a separate 10-second close deadline.
-The receive loop remains active until `authorizationStateClosed` or that deadline.
-A late creation response during close is retained. A confirmed creation with a
-verification/close failure is reported as `created_unverified`, not "not created";
-a lost response is `outcome_unknown_do_not_retry`. There are no automatic retries.
-Native core dumps are disabled; raw TDLib logging goes to `logStreamEmpty`, without
-a Python log callback (TDLib's level-zero callback is a fatal-error path). Public
-output includes status/title/counts only; account/chat IDs stay in the private
-receipt. Offline fake-transport tests exercise gates, schema, pending ordering,
-unknown outcomes, membership rejection and bounded close; they do not prove live
-account/network availability or power-loss durability on every filesystem.
+### Designated-group participant check (C++/TDLib live integration test)
 
-`telegram_group_text_smoke.py` is a separate one-shot live text smoke for the
-same previously verified self-only group. It rechecks group type, title, creator,
-and sole-member status immediately before sending, then waits for TDLib send-success
-confirmation. It never reads or uses `KUNI_OWNER_CHAT_ID`, does not enumerate chats,
-and stores a separate private mode-0600 receipt before sending. Any existing receipt,
-including an unknown outcome, blocks retry. Use only after the account owner explicitly
-requests a visible message; the message remains in Telegram for the owner to see.
-Its offline tests use a fake transport and send nothing.
+`tests/TelegramInteractiveCheck.cpp` and `tests/TelegramIntegrationTests.cpp`
+exercise the project's C++ `TelegramClientImpl` and typed TDLib API. No Python
+Telegram client or separate runtime implementation is used. Offline C++ tests
+use an in-memory `ITelegramClient` fixture and do not load TDLib or contact
+Telegram. The live phase is explicitly gated and has two modes:
+
+* `InteractiveParticipantInspect` checks that the authenticated Kuni ID differs
+  from `KUNI_OWNER_CHAT_ID`, reads only the specified group, verifies its title,
+  basic-group type, creator, active membership, and exact member list. It sends no
+  mutation.
+* `InteractiveParticipantAddPapik` additionally requires both
+  `KUNI_TEST_TELEGRAM_MUTATIONS=1` and
+  `KUNI_TEST_TELEGRAM_CONFIRM_ADD_PAPIK=1`. It may send at most one
+  `addChatMember`, only to the verified group and the configured distinct Papik ID,
+  and verifies the resulting member status before reporting success.
+
+Both modes require `KUNI_TEST_TELEGRAM=1`, `KUNI_TEST_TELEGRAM_INTERACTIVE=1`,
+the existing positive `KUNI_OWNER_CHAT_ID`, a private existing group-creation
+receipt, and a private receipt prefix. The test derives the group ID from that
+mode-0600 creation receipt and compares the live TDLib result to it. It never
+enumerates chats, calls `getUser`, sends a message, or changes moderation status.
+The existing group is basic; ban/unban/promote coverage requires a separately
+authorized supergroup scenario. Provider/media testing remains independent and
+requires runtime endpoint/model/key plus explicit request bounds.
+
+The interactive operation receipt is exclusive, owner-only mode 0600, and records
+private IDs outside public test output. It is reserved before TDLib is opened; a
+pending marker is fsynced before the invite request. Existing receipts block
+repeats, including after failed or unknown outcomes. A new receipt is not a way to
+retry an operation; inspect the private result and diagnose first. Raw server
+errors are never copied into the test result or receipt.
+
+```sh
+# Offline C++ tests (no Telegram access):
+build/release/bin/Tests --gtest_filter='TelegramInteractiveCheck.*'
+
+# Read-only live inspect, after configuring the private env and both receipt paths:
+KUNI_ENV_FILE=/private/kuni/live.env \
+KUNI_TEST_TELEGRAM=1 KUNI_TEST_TELEGRAM_INTERACTIVE=1 \
+KUNI_TEST_TELEGRAM_GROUP_RECEIPT=/private/kuni/test-group-create.receipt.json \
+KUNI_TEST_TELEGRAM_INTERACTIVE_RECEIPT_PREFIX=/private/kuni/interactive-check \
+build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractiveParticipantInspect'
+
+# Add is a distinct mutation and needs both explicit mutation gates, plus user approval:
+KUNI_ENV_FILE=/private/kuni/live.env \
+KUNI_TEST_TELEGRAM=1 KUNI_TEST_TELEGRAM_INTERACTIVE=1 \
+KUNI_TEST_TELEGRAM_MUTATIONS=1 KUNI_TEST_TELEGRAM_CONFIRM_ADD_PAPIK=1 \
+KUNI_TEST_TELEGRAM_GROUP_RECEIPT=/private/kuni/test-group-create.receipt.json \
+KUNI_TEST_TELEGRAM_INTERACTIVE_RECEIPT_PREFIX=/private/kuni/interactive-check \
+build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractiveParticipantAddPapik'
+```
+
+The live add example is not a retry instruction: the already-rejected invitation
+attempt has a retained receipt and must not be repeated until its failure is
+understood and a new operation is explicitly authorized.
 
 ## Presets and local commands
 

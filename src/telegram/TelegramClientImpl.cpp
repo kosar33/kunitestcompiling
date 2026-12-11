@@ -57,11 +57,14 @@ std::optional<AString> readAuthenticationInput(bool secret) {
 }
 }   // namespace
 
-TelegramClientImpl::TelegramClientImpl() : mTgUpdateTimer(_new<ATimer>(1s)) {
+TelegramClientImpl::TelegramClientImpl(bool allowAuthenticationInput)
+  : mTgUpdateTimer(_new<ATimer>(1s)), mAuthenticationInputEnabled(allowAuthenticationInput) {
     ALOG_TRACE(LOG_TAG) << "TelegramClientImpl::TelegramClientImpl";
     setSlotsCallsOnlyOnMyThread(true);
 
-    td::ClientManager::execute(td::td_api::make_object<td::td_api::setLogVerbosityLevel>(1));
+    // Session-only operator checks suppress TDLib diagnostics as well as login input.
+    td::ClientManager::execute(td::td_api::make_object<td::td_api::setLogVerbosityLevel>(
+        mAuthenticationInputEnabled ? 1 : 0));
     initClientManager();
 
     AObject::connect(mTgUpdateTimer->fired, me::update);
@@ -140,6 +143,10 @@ void TelegramClientImpl::requestAuthentication(
     std::function<td::td_api::object_ptr<td::td_api::Function>(AString)> makeRequest) {
     if (mClosing || !mAuthenticationPending)
         return;
+    if (!mAuthenticationInputEnabled) {
+        failAuthentication("This Telegram operation requires an already-authorized session");
+        return;
+    }
     auto decision = mAuthenticationInput.next(variable, config().telegramInteractiveAuth, util::Environment::load());
     if (decision.action == AuthenticationInput::Action::Environment) {
         submitAuthentication(std::move(prompt), std::move(variable), std::move(makeRequest), std::move(decision.value));

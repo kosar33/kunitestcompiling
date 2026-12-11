@@ -21,7 +21,7 @@ public:
     struct StubHandler {
         void operator()(auto&) const { ALOG_TRACE("TelegramClient") << "Stub: unhandled Telegram event (body omitted)"; }
     };
-    TelegramClientImpl();
+    explicit TelegramClientImpl(bool allowAuthenticationInput = true);
     ~TelegramClientImpl() override;
 
     AFuture<Object> sendQuery(td::td_api::object_ptr<td::td_api::Function> f) override;
@@ -48,6 +48,7 @@ private:
     AuthenticationInput mAuthenticationInput;
     bool mAuthenticationPending = true;
     bool mAuthenticationFailed = false;
+    bool mAuthenticationInputEnabled = true;
     bool mClosing = false;
     bool mCloseRequestSent = false;
     std::unique_ptr<td::ClientManager> mClientManager;

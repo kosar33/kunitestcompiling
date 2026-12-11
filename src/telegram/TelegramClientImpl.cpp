@@ -107,7 +107,9 @@ void TelegramClientImpl::requestClose(const char* waiterMessage) {
     }
     if (!mCloseRequestSent && mClientManager) {
         mCloseRequestSent = true;
-        mTgUpdateTimer->stop();
+        // Keep polling until TDLib delivers authorizationStateClosed. Stopping
+        // the receive timer here leaves mClosed unresolved and makes a clean
+        // read-only authorization test time out after a successful login.
         for (auto& [queryId, handler] : mHandlers) {
             handler(td::td_api::make_object<td::td_api::error>(499, "Telegram client closed"));
         }

@@ -15,11 +15,13 @@ public:
 
 OpenAITools::Ctx context(AJson args) {
     static OpenAITools tools{};
+    static const IOpenAIChat::Session temporaryContext{};
+    static const AVector<IOpenAIChat::Message::ToolCall> allToolCalls{};
     return {
         .tools = tools,
         .args = std::move(args),
-        .temporaryContext = {},
-        .allToolCalls = {},
+        .temporaryContext = temporaryContext,
+        .allToolCalls = allToolCalls,
     };
 }
 

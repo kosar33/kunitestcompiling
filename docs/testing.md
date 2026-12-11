@@ -90,6 +90,50 @@ diagnostics.
 `.env.example` lists supported variable names without credential values. Keep a
 filled copy outside Git and point `KUNI_ENV_FILE` at it explicitly.
 
+### One-shot Telegram group creation (manual POSIX operator tool)
+
+`tools/validation/telegram_create_group.py` is a separate, explicitly confirmed
+mutation runner for the TDLib 1.8.62 JSON API. It is never invoked by CTest or CI.
+It uses an **existing authorized session** only; it cannot ask for a phone, login
+code, password, or provider credential. The only mutation is one
+`createNewBasicGroupChat` request with an empty `user_ids` list. Telegram itself
+creates the normal group-created service event; the runner sends no user message.
+Two read-only requests verify that the returned chat is the requested basic group
+and the account is its creator and sole member. It does not list other chats.
+
+```sh
+python3 -B -m unittest discover -s tools/validation -p 'test_telegram_create_group.py' -v
+# Only after explicit account-owner authorization:
+python3 -B tools/validation/telegram_create_group.py \
+  --env-file /private/kuni/live.env \
+  --tdjson /absolute/path/to/libtdjson.so \
+  --receipt /private/kuni/create-group-once.json \
+  --title 'Kuni interactive test' --confirm-create-group
+```
+
+The environment must be a user-owned regular file with mode `0600`; symlinks are
+rejected. Only API ID/hash and the existing database/files directory fields are
+selected, without shell evaluation. The receipt directory must already exist,
+be user-owned, and not be group/world-writable. The receipt is reserved exclusively
+**before loading TDLib**, then a durable pending marker is flushed before sending
+the create request. The returned `chat_id` is saved immediately, before verification
+or close; the receipt stays `0600`. Every existing receipt, even partial, pending,
+rejected or failed, blocks another run. This is at-most-one attempt **per receipt**,
+not an exactly-once Telegram transaction. Never delete/change the receipt or choose
+another path to work around an uncertain result: inspect Telegram manually first.
+
+The operation deadline is 60 seconds plus a separate 10-second close deadline.
+The receive loop remains active until `authorizationStateClosed` or that deadline.
+A late creation response during close is retained. A confirmed creation with a
+verification/close failure is reported as `created_unverified`, not "not created";
+a lost response is `outcome_unknown_do_not_retry`. There are no automatic retries.
+Native core dumps are disabled; raw TDLib logging goes to `logStreamEmpty`, without
+a Python log callback (TDLib's level-zero callback is a fatal-error path). Public
+output includes status/title/counts only; account/chat IDs stay in the private
+receipt. Offline fake-transport tests exercise gates, schema, pending ordering,
+unknown outcomes, membership rejection and bounded close; they do not prove live
+account/network availability or power-loss durability on every filesystem.
+
 ## Presets and local commands
 
 Presets use Ninja and put each mode in a separate `build/<preset>` directory:

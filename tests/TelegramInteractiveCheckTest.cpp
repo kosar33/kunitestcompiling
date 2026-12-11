@@ -593,7 +593,8 @@ TEST(TelegramInteractiveCheck, PapikDmReadAcceptsOnlyIncomingReplyAfterSentMessa
         co_return successfulReplyHistory();
     });
 
-    const auto result = util::await_synchronously(readPapikDirectReply(telegram, 200, 700, receipt));
+    const auto result = util::await_synchronously(readPapikDirectReply(
+        telegram, VerifiedDmReceipt{200, 200, 100, 700}, receipt));
 
     EXPECT_EQ(result.status, "passed");
     EXPECT_TRUE(result.replyFound);
@@ -709,12 +710,13 @@ TEST(TelegramInteractiveCheck, VerifiedDmReceiptAcceptsOnlyConfirmedOneShotSchem
     const auto path = directory.path / "dm.receipt";
     {
         std::ofstream output(path);
-        output << R"({"status":"sent","send_outcome":"confirmed","send_requests_sent":1,"mutation_requests":1,"close_completed":true,"chat_id":200,"papik_id":200,"message_id":700})";
+        output << R"({"phase":"send_papik_dm","status":"sent","send_outcome":"confirmed","send_requests_sent":1,"mutation_requests":1,"close_completed":true,"roles_distinct":true,"target_verified":true,"chat_id":200,"papik_id":200,"kuni_id":100,"message_id":700})";
     }
     ::chmod(path.c_str(), 0600);
     const auto verified = readVerifiedDmReceipt(path);
     EXPECT_EQ(verified.chatId, 200);
     EXPECT_EQ(verified.papikId, 200);
+    EXPECT_EQ(verified.kuniId, 100);
     EXPECT_EQ(verified.messageId, 700);
 }
 
@@ -723,9 +725,46 @@ TEST(TelegramInteractiveCheck, UnconfirmedDmReceiptIsRefusedForRead) {
     const auto path = directory.path / "dm-rejected.receipt";
     {
         std::ofstream output(path);
-        output << R"({"status":"sent_unverified_close","send_outcome":"confirmed","send_requests_sent":1,"mutation_requests":1,"close_completed":false,"chat_id":200,"papik_id":200,"message_id":700})";
+        output << R"({"phase":"send_papik_dm","status":"sent_unverified_close","send_outcome":"confirmed","send_requests_sent":1,"mutation_requests":1,"close_completed":false,"roles_distinct":true,"target_verified":true,"chat_id":200,"papik_id":200,"kuni_id":100,"message_id":700})";
     }
     ::chmod(path.c_str(), 0600);
+    EXPECT_THROW(readVerifiedDmReceipt(path), std::exception);
+}
+
+TEST(TelegramInteractiveCheck, DmReceiptRejectsWrongOperationOrAccountSchema) {
+    TemporaryDirectory directory;
+    const auto path = directory.path / "dm-schema.receipt";
+    Result state;
+    state.phase = "send_papik_dm";
+    state.status = "sent";
+    state.sendOutcome = "confirmed";
+    state.sendRequests = 1;
+    state.mutationRequests = 1;
+    state.closeCompleted = true;
+    state.targetVerified = true;
+    state.rolesDistinct = true;
+    state.chatId = 200;
+    state.papikId = 200;
+    state.kuniId = 100;
+    state.messageId = 700;
+    PrivateReceipt receipt(path);
+    receipt.save(state);
+    EXPECT_NO_THROW(readVerifiedDmReceipt(path));
+
+    state.phase = "send_group_text";
+    receipt.save(state);
+    EXPECT_THROW(readVerifiedDmReceipt(path), std::exception);
+    state.phase = "send_papik_dm";
+    state.kuniId = state.papikId;
+    receipt.save(state);
+    EXPECT_THROW(readVerifiedDmReceipt(path), std::exception);
+    state.kuniId = 100;
+    state.rolesDistinct = false;
+    receipt.save(state);
+    EXPECT_THROW(readVerifiedDmReceipt(path), std::exception);
+    state.rolesDistinct = true;
+    state.targetVerified = false;
+    receipt.save(state);
     EXPECT_THROW(readVerifiedDmReceipt(path), std::exception);
 }
 #endif

@@ -70,6 +70,7 @@ VerifiedGroupReceipt readVerifiedGroupReceipt(const std::filesystem::path& path)
 struct VerifiedDmReceipt {
     int64_t chatId;
     int64_t papikId;
+    int64_t kuniId;
     int64_t messageId;
 };
 
@@ -89,7 +90,7 @@ AFuture<Result> sendPapikDirectMessage(ITelegramClient& telegram, int64_t papikI
                                        std::string text, bool explicitlyConfirmed,
                                        ReceiptSink& receipt);
 
-AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, int64_t papikId,
-                                     int64_t sentMessageId, ReceiptSink& receipt);
+AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, const VerifiedDmReceipt& sent,
+                                     ReceiptSink& receipt);
 
 } // namespace telegram_interactive

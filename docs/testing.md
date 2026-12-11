@@ -242,10 +242,12 @@ build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractivePapikDire
 
 After Papik has replied, `InteractivePapikDirectMessageRead` performs a separate
 read-only check. It reads the already-confirmed DM receipt, resolves only that
-same private chat, and requests at most 11 history messages around the sent
-message ID (`offset=-10`, `limit=11`). It accepts only a newer incoming text
-message whose sender is the exact Papik user; it does not enumerate chats,
-fetch unrelated history, send anything, mark messages read, or call a provider.
+same private chat, verifies that the receipt belongs to the current Kuni session
+and the currently configured Papik target, and requests at most 11 history
+messages around the sent message ID (`offset=-10`, `limit=11`). It accepts only
+a newer incoming text message whose sender is the exact Papik user; it does not
+enumerate chats, fetch unrelated history, send anything, mark messages read, or
+call a provider.
 The read receipt is separate and mode 0600. The reply text is kept only in that
 private receipt; test output reports only the bounded verdict.
 

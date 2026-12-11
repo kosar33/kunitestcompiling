@@ -324,11 +324,14 @@ VerifiedDmReceipt readVerifiedDmReceipt(const std::filesystem::path& path) {
 #else
     try {
         const auto json = AJson::fromString(readPrivateFile(path));
-        if (json["status"].asString() != "sent"
+        if (json["phase"].asString() != "send_papik_dm"
+            || json["status"].asString() != "sent"
             || json["send_outcome"].asString() != "confirmed"
             || json["send_requests_sent"].asNumber() != 1
             || json["mutation_requests"].asNumber() != 1
-            || !json["close_completed"].asBool()) {
+            || !json["close_completed"].asBool()
+            || !json["roles_distinct"].asBool()
+            || !(json["target_verified"].asBool() || json["group_verified"].asBool())) {
             refuse("verified_dm_receipt_required");
         }
         constexpr double maxExactInt53 = 9007199254740991.0;
@@ -338,7 +341,11 @@ VerifiedDmReceipt readVerifiedDmReceipt(const std::filesystem::path& path) {
                 refuse("verified_dm_receipt_required");
             return static_cast<int64_t>(raw);
         };
-        return { positiveInt53("chat_id"), positiveInt53("papik_id"), positiveInt53("message_id") };
+        const auto chatId = positiveInt53("chat_id");
+        const auto papikId = positiveInt53("papik_id");
+        const auto kuniId = positiveInt53("kuni_id");
+        require(kuniId != papikId, "verified_dm_receipt_required");
+        return { chatId, papikId, kuniId, positiveInt53("message_id") };
     } catch (const SafeFailure&) {
         throw;
     } catch (...) {
@@ -527,32 +534,36 @@ AFuture<Result> sendPapikDirectMessage(ITelegramClient& telegram, int64_t papikI
     co_return result;
 }
 
-AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, int64_t papikId,
-                                     int64_t sentMessageId, ReceiptSink& receipt) {
+AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, const VerifiedDmReceipt& sent,
+                                     ReceiptSink& receipt) {
     Result result;
     result.phase = phaseName(Phase::ReadPapikDm);
-    result.papikId = papikId;
-    result.messageId = sentMessageId;
+    result.chatId = sent.chatId;
+    result.papikId = sent.papikId;
+    result.messageId = sent.messageId;
     try {
         receipt.save(result);
         constexpr int64_t maxExactInt53 = 9007199254740991LL;
-        require(papikId > 0 && papikId <= maxExactInt53
-                    && sentMessageId > 0 && sentMessageId <= maxExactInt53,
+        require(sent.chatId > 0 && sent.chatId <= maxExactInt53
+                    && sent.papikId > 0 && sent.papikId <= maxExactInt53
+                    && sent.kuniId > 0 && sent.kuniId <= maxExactInt53
+                    && sent.messageId > 0 && sent.messageId <= maxExactInt53,
                 "verified_dm_target_required");
         result.kuniId = telegram.myId();
-        require(result.kuniId > 0 && result.kuniId != papikId, "papik_must_differ_from_kuni");
+        require(result.kuniId == sent.kuniId && result.kuniId != sent.papikId,
+                "dm_receipt_account_mismatch");
         result.rolesDistinct = true;
 
         auto user = co_await telegram.sendQueryWithResult(
-            td::td_api::make_object<td::td_api::getUser>(papikId));
-        require(user->id_ == papikId && user->type_
+            td::td_api::make_object<td::td_api::getUser>(sent.papikId));
+        require(user->id_ == sent.papikId && user->type_
                     && user->type_->get_id() == td::td_api::userTypeRegular::ID,
                 "papik_regular_user_required");
         auto chat = co_await telegram.sendQueryWithResult(
-            td::td_api::make_object<td::td_api::createPrivateChat>(papikId, false));
-        require(chat->id_ > 0 && chat->type_
+            td::td_api::make_object<td::td_api::createPrivateChat>(sent.papikId, false));
+        require(chat->id_ == sent.chatId && chat->type_
                     && chat->type_->get_id() == td::td_api::chatTypePrivate::ID
-                    && static_cast<const td::td_api::chatTypePrivate&>(*chat->type_).user_id_ == papikId,
+                    && static_cast<const td::td_api::chatTypePrivate&>(*chat->type_).user_id_ == sent.papikId,
                 "papik_private_chat_required");
         result.chatId = chat->id_;
         result.targetVerified = true;
@@ -560,12 +571,12 @@ AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, int64_t papikId,
         result.readRequests = 1;
         receipt.save(result);
         auto history = co_await telegram.sendQueryWithResult(
-            td::td_api::make_object<td::td_api::getChatHistory>(chat->id_, sentMessageId, -10, 11, false));
+            td::td_api::make_object<td::td_api::getChatHistory>(chat->id_, sent.messageId, -10, 11, false));
         for (const auto& message : history->messages_) {
-            if (!message || message->id_ <= sentMessageId || message->chat_id_ != chat->id_
+            if (!message || message->id_ <= sent.messageId || message->chat_id_ != chat->id_
                 || message->is_outgoing_ || !message->sender_id_
                 || message->sender_id_->get_id() != td::td_api::messageSenderUser::ID
-                || static_cast<const td::td_api::messageSenderUser&>(*message->sender_id_).user_id_ != papikId
+                || static_cast<const td::td_api::messageSenderUser&>(*message->sender_id_).user_id_ != sent.papikId
                 || !message->content_ || message->content_->get_id() != td::td_api::messageText::ID) {
                 continue;
             }

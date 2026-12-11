@@ -228,6 +228,8 @@ void runInteractivePapikDmRead() {
     } catch (...) {
         FAIL() << "Verified Papik DM receipt rejected (details redacted)";
     }
+    if (sent.papikId != config().papikChatId)
+        FAIL() << "Papik DM receipt target does not match current private configuration";
     if (pathAlreadyReserved(*readReceiptPath))
         GTEST_SKIP() << "A Papik DM read receipt already exists; never repeat the bounded read";
 
@@ -258,7 +260,7 @@ void runInteractivePapikDmRead() {
     try {
         live_tests::awaitTelegramAuthorization(*telegram);
         result = live_tests::await(telegram_interactive::readPapikDirectReply(
-            *telegram, sent.papikId, sent.messageId, *receipt), std::chrono::seconds(60));
+            *telegram, sent, *receipt), std::chrono::seconds(60));
         resultReceived = true;
     } catch (...) {
         result.phase = "read_papik_dm";

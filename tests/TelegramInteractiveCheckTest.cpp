@@ -607,6 +607,43 @@ TEST(TelegramInteractiveCheck, PapikDmReadAcceptsOnlyIncomingReplyAfterSentMessa
     EXPECT_TRUE(telegram.steps.empty());
 }
 
+TEST(TelegramInteractiveCheck, PapikDmReadRejectsReceiptFromAnotherKuniSessionBeforeLookup) {
+    ScriptedTelegram telegram;
+    telegram.me = 101;
+    MemoryReceipt receipt;
+
+    const auto result = util::await_synchronously(readPapikDirectReply(
+        telegram, VerifiedDmReceipt{200, 200, 100, 700}, receipt));
+
+    EXPECT_EQ(result.status, "failed_do_not_repeat");
+    EXPECT_EQ(result.errorClass, "dm_receipt_account_mismatch");
+    EXPECT_EQ(result.readRequests, 0);
+    EXPECT_EQ(telegram.requests, 0);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
+TEST(TelegramInteractiveCheck, PapikDmReadRejectsChangedPrivateChatBeforeHistory) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), getUser::ID);
+        co_return successfulPapikUser();
+    });
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), createPrivateChat::ID);
+        co_return successfulPrivateChat();
+    });
+
+    const auto result = util::await_synchronously(readPapikDirectReply(
+        telegram, VerifiedDmReceipt{201, 200, 100, 700}, receipt));
+
+    EXPECT_EQ(result.status, "failed_do_not_repeat");
+    EXPECT_EQ(result.errorClass, "papik_private_chat_required");
+    EXPECT_EQ(result.readRequests, 0);
+    EXPECT_EQ(telegram.requests, 2);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
 TEST(TelegramInteractiveCheck, GroupTextSmokeRejectsMultipleMembersBeforeSend) {
     ScriptedTelegram telegram;
     MemoryReceipt receipt;

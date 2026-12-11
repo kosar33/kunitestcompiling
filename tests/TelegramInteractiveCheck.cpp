@@ -35,6 +35,8 @@ std::string phaseName(Phase phase) {
         case Phase::AddPapik: return "add_papik";
         case Phase::CreateGroup: return "create_group";
         case Phase::SendGroupText: return "send_group_text";
+        case Phase::SendPapikDm: return "send_papik_dm";
+        case Phase::ReadPapikDm: return "read_papik_dm";
     }
     refuse("phase_not_allowed");
 }
@@ -50,7 +52,8 @@ std::string serialize(const Result& result) {
         { "send_outcome", result.sendOutcome },
         { "title", result.title },
         { "message_text", result.messageText },
-        { "chat_id", result.groupId },
+        { "reply_text", result.replyText },
+        { "chat_id", result.chatId != 0 ? result.chatId : result.groupId },
         { "papik_id", result.papikId },
         { "kuni_id", result.kuniId },
         { "message_id", result.messageId },
@@ -58,10 +61,13 @@ std::string serialize(const Result& result) {
         { "mutation_requests", result.mutationRequests },
         { "create_requests_sent", result.createRequests },
         { "send_requests_sent", result.sendRequests },
+        { "read_requests_sent", result.readRequests },
         { "roles_distinct", result.rolesDistinct },
         { "group_verified", result.groupVerified },
+        { "target_verified", result.targetVerified },
         { "self_only_verified", result.selfOnlyVerified },
         { "papik_is_member", result.papikIsMember },
+        { "reply_found", result.replyFound },
         { "close_completed", result.closeCompleted },
         { "create_request_may_have_been_sent", result.creationOutcome == "unknown" },
         { "send_may_have_been_sent", result.sendOutcome == "unknown" },
@@ -147,6 +153,78 @@ bool messageHasExactText(const td::td_api::message& message, int64_t chatId, std
     }
     const auto& content = static_cast<const td::td_api::messageText&>(*message.content_);
     return content.text_ && AStringView(content.text_->text_) == AStringView(text);
+}
+
+AFuture<> sendExactText(ITelegramClient& telegram, int64_t chatId, std::string_view text,
+                        int64_t& messageId) {
+    AFuture<bool> sendUpdate;
+    int64_t expectedMessageId = 0;
+    int64_t observedMessageId = 0;
+    bool updateCompleted = false;
+    struct SendEvent {
+        int64_t oldMessageId;
+        int64_t messageId;
+        bool succeeded;
+    };
+    std::vector<SendEvent> earlyUpdates;
+    auto eventSubscription = AObject::connect(
+        telegram.onEvent, AObject::GENERIC_OBSERVER,
+        [&](AArc<const td::td_api::Object> event) {
+            auto accept = [&](const td::td_api::message& message, int64_t oldMessageId, bool succeeded) {
+                if (!messageHasExactText(message, chatId, text)) return;
+                if (expectedMessageId == 0) {
+                    earlyUpdates.push_back({oldMessageId, message.id_, succeeded});
+                } else if ((oldMessageId == expectedMessageId || message.id_ == expectedMessageId)
+                           && !updateCompleted) {
+                    updateCompleted = true;
+                    observedMessageId = message.id_;
+                    sendUpdate.supplyValue(succeeded);
+                }
+            };
+            if (auto succeeded = ITelegramClient::tryCastTo<const td::td_api::updateMessageSendSucceeded>(*event)) {
+                if (succeeded->message_) accept(*succeeded->message_, succeeded->old_message_id_, true);
+            } else if (auto failed = ITelegramClient::tryCastTo<const td::td_api::updateMessageSendFailed>(*event)) {
+                if (failed->message_) accept(*failed->message_, failed->old_message_id_, false);
+            }
+        });
+    AUI_DEFER { eventSubscription->disconnect(); };
+
+    auto request = td::td_api::make_object<td::td_api::sendMessage>();
+    request->chat_id_ = chatId;
+    request->options_ = td::td_api::make_object<td::td_api::messageSendOptions>();
+    require(request->options_->paid_message_star_count_ == 0
+                && !request->options_->allow_paid_broadcast_,
+            "paid_message_options_forbidden");
+    auto content = td::td_api::make_object<td::td_api::inputMessageText>();
+    content->text_ = td::td_api::make_object<td::td_api::formattedText>();
+    content->text_->text_ = text;
+    content->link_preview_options_ = td::td_api::make_object<td::td_api::linkPreviewOptions>();
+    content->link_preview_options_->is_disabled_ = true;
+    request->input_message_content_ = std::move(content);
+    auto message = co_await telegram.sendQueryWithResult(std::move(request));
+    require(messageHasExactText(*message, chatId, text), "text_send_response_mismatch");
+    expectedMessageId = message->id_;
+
+    if (message->sending_state_ && message->sending_state_->get_id() == td::td_api::messageSendingStateFailed::ID)
+        refuse("telegram_message_rejected");
+    if (message->sending_state_ && message->sending_state_->get_id() == td::td_api::messageSendingStatePending::ID) {
+        bool succeeded = false;
+        bool matched = false;
+        for (const auto& event : earlyUpdates) {
+            if (event.oldMessageId == expectedMessageId || event.messageId == expectedMessageId) {
+                matched = true;
+                succeeded = event.succeeded;
+                observedMessageId = event.messageId;
+                break;
+            }
+        }
+        if (!matched) succeeded = co_await sendUpdate;
+        require(succeeded, "telegram_message_rejected");
+    } else if (message->sending_state_) {
+        refuse("telegram_message_state_unrecognized");
+    }
+    messageId = observedMessageId != 0 ? observedMessageId : message->id_;
+    co_return;
 }
 
 } // namespace
@@ -235,6 +313,36 @@ VerifiedGroupReceipt readVerifiedGroupReceipt(const std::filesystem::path& path)
         throw;
     } catch (...) {
         refuse("verified_group_receipt_required");
+    }
+#endif
+}
+
+VerifiedDmReceipt readVerifiedDmReceipt(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    (void)path;
+    refuse("posix_operator_test_required");
+#else
+    try {
+        const auto json = AJson::fromString(readPrivateFile(path));
+        if (json["status"].asString() != "sent"
+            || json["send_outcome"].asString() != "confirmed"
+            || json["send_requests_sent"].asNumber() != 1
+            || json["mutation_requests"].asNumber() != 1
+            || !json["close_completed"].asBool()) {
+            refuse("verified_dm_receipt_required");
+        }
+        constexpr double maxExactInt53 = 9007199254740991.0;
+        const auto positiveInt53 = [&](const char* key) -> int64_t {
+            const auto raw = json[key].asNumber();
+            if (!std::isfinite(raw) || std::trunc(raw) != raw || raw <= 0 || raw > maxExactInt53)
+                refuse("verified_dm_receipt_required");
+            return static_cast<int64_t>(raw);
+        };
+        return { positiveInt53("chat_id"), positiveInt53("papik_id"), positiveInt53("message_id") };
+    } catch (const SafeFailure&) {
+        throw;
+    } catch (...) {
+        refuse("verified_dm_receipt_required");
     }
 #endif
 }
@@ -334,57 +442,7 @@ AFuture<Result> sendSelfOnlyGroupText(ITelegramClient& telegram, int64_t groupId
             refuse("receipt_write_failed");
         }
 
-        AFuture<bool> sendUpdate;
-        int64_t expectedMessageId = 0;
-        bool updateCompleted = false;
-        std::vector<std::pair<int64_t, bool>> earlyUpdates;
-        auto eventSubscription = AObject::connect(
-            telegram.onEvent, AObject::GENERIC_OBSERVER,
-            [&](AArc<const td::td_api::Object> event) {
-                auto accept = [&](const td::td_api::message& message, bool succeeded) {
-                    if (!messageHasExactText(message, groupId, result.messageText)) return;
-                    if (expectedMessageId == 0) {
-                        earlyUpdates.emplace_back(message.id_, succeeded);
-                    } else if (message.id_ == expectedMessageId && !updateCompleted) {
-                        updateCompleted = true;
-                        sendUpdate.supplyValue(succeeded);
-                    }
-                };
-                if (auto succeeded = ITelegramClient::tryCastTo<const td::td_api::updateMessageSendSucceeded>(*event)) {
-                    if (succeeded->message_) accept(*succeeded->message_, true);
-                } else if (auto failed = ITelegramClient::tryCastTo<const td::td_api::updateMessageSendFailed>(*event)) {
-                    if (failed->message_) accept(*failed->message_, false);
-                }
-            });
-        AUI_DEFER { eventSubscription->disconnect(); };
-
-        auto request = td::td_api::make_object<td::td_api::sendMessage>();
-        request->chat_id_ = groupId;
-        auto content = td::td_api::make_object<td::td_api::inputMessageText>();
-        content->text_ = td::td_api::make_object<td::td_api::formattedText>();
-        content->text_->text_ = result.messageText;
-        request->input_message_content_ = std::move(content);
-        auto message = co_await telegram.sendQueryWithResult(std::move(request));
-        require(messageHasExactText(*message, groupId, result.messageText), "text_send_response_mismatch");
-        expectedMessageId = message->id_;
-        result.messageId = message->id_;
-
-        if (message->sending_state_ && message->sending_state_->get_id() == td::td_api::messageSendingStateFailed::ID) {
-            result.sendOutcome = "rejected";
-            refuse("telegram_message_rejected");
-        }
-        if (message->sending_state_ && message->sending_state_->get_id() == td::td_api::messageSendingStatePending::ID) {
-            const auto early = std::find_if(earlyUpdates.begin(), earlyUpdates.end(), [expectedMessageId](const auto& event) {
-                return event.first == expectedMessageId;
-            });
-            const bool succeeded = early != earlyUpdates.end() ? early->second : co_await sendUpdate;
-            if (!succeeded) {
-                result.sendOutcome = "rejected";
-                refuse("telegram_message_rejected");
-            }
-        } else if (message->sending_state_) {
-            refuse("telegram_message_state_unrecognized");
-        }
+        co_await sendExactText(telegram, groupId, result.messageText, result.messageId);
         result.sendOutcome = "confirmed";
         result.status = "passed";
     } catch (const SafeFailure& failure) {
@@ -392,6 +450,139 @@ AFuture<Result> sendSelfOnlyGroupText(ITelegramClient& telegram, int64_t groupId
         result.errorClass = failure.category;
     } catch (...) {
         result.status = result.sendOutcome == "confirmed" ? "sent_unverified_close" : "outcome_unknown_do_not_retry";
+        result.errorClass = "telegram_operation_failed_details_redacted";
+    }
+    try {
+        receipt.save(result);
+    } catch (...) {
+        result.status = "failed_do_not_repeat";
+        result.errorClass = "receipt_write_failed";
+    }
+    co_return result;
+}
+
+AFuture<Result> sendPapikDirectMessage(ITelegramClient& telegram, int64_t papikId,
+                                       std::string text, bool explicitlyConfirmed,
+                                       ReceiptSink& receipt) {
+    Result result;
+    result.phase = phaseName(Phase::SendPapikDm);
+    result.papikId = papikId;
+    result.messageText = std::move(text);
+    try {
+        receipt.save(result);
+        require(explicitlyConfirmed, "explicit_dm_confirmation_required");
+        constexpr int64_t maxExactInt53 = 9007199254740991LL;
+        require(papikId > 0 && papikId <= maxExactInt53, "explicit_papik_id_required");
+        result.kuniId = telegram.myId();
+        require(result.kuniId > 0 && result.kuniId != papikId, "papik_must_differ_from_kuni");
+        result.rolesDistinct = true;
+
+        auto user = co_await telegram.sendQueryWithResult(
+            td::td_api::make_object<td::td_api::getUser>(papikId));
+        require(user->id_ == papikId && user->type_
+                    && user->type_->get_id() == td::td_api::userTypeRegular::ID,
+                "papik_regular_user_required");
+        require(user->paid_message_star_count_ == 0, "paid_message_required");
+
+        auto chat = co_await telegram.sendQueryWithResult(
+            td::td_api::make_object<td::td_api::createPrivateChat>(papikId, false));
+        require(chat->id_ > 0 && chat->type_
+                    && chat->type_->get_id() == td::td_api::chatTypePrivate::ID
+                    && static_cast<const td::td_api::chatTypePrivate&>(*chat->type_).user_id_ == papikId,
+                "papik_private_chat_required");
+        result.chatId = chat->id_;
+        result.groupId = chat->id_;
+        result.targetVerified = true;
+
+        result.status = "pending";
+        result.sendOutcome = "unknown";
+        result.sendRequests = 1;
+        result.mutationRequests = 1;
+        try {
+            receipt.save(result); // durable uncertainty marker before the visible DM
+        } catch (...) {
+            result.status = "failed_do_not_repeat";
+            result.sendOutcome = "not_sent";
+            result.sendRequests = 0;
+            result.mutationRequests = 0;
+            refuse("receipt_write_failed");
+        }
+
+        co_await sendExactText(telegram, chat->id_, result.messageText, result.messageId);
+        result.sendOutcome = "confirmed";
+        result.status = "passed";
+    } catch (const SafeFailure& failure) {
+        result.status = result.sendOutcome == "confirmed" ? "sent_unverified_close" : "failed_do_not_repeat";
+        result.errorClass = failure.category;
+    } catch (...) {
+        result.status = result.sendOutcome == "confirmed" ? "sent_unverified_close" : "outcome_unknown_do_not_retry";
+        result.errorClass = "telegram_operation_failed_details_redacted";
+    }
+    try {
+        receipt.save(result);
+    } catch (...) {
+        result.status = "failed_do_not_repeat";
+        result.errorClass = "receipt_write_failed";
+    }
+    co_return result;
+}
+
+AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, int64_t papikId,
+                                     int64_t sentMessageId, ReceiptSink& receipt) {
+    Result result;
+    result.phase = phaseName(Phase::ReadPapikDm);
+    result.papikId = papikId;
+    result.messageId = sentMessageId;
+    try {
+        receipt.save(result);
+        constexpr int64_t maxExactInt53 = 9007199254740991LL;
+        require(papikId > 0 && papikId <= maxExactInt53
+                    && sentMessageId > 0 && sentMessageId <= maxExactInt53,
+                "verified_dm_target_required");
+        result.kuniId = telegram.myId();
+        require(result.kuniId > 0 && result.kuniId != papikId, "papik_must_differ_from_kuni");
+        result.rolesDistinct = true;
+
+        auto user = co_await telegram.sendQueryWithResult(
+            td::td_api::make_object<td::td_api::getUser>(papikId));
+        require(user->id_ == papikId && user->type_
+                    && user->type_->get_id() == td::td_api::userTypeRegular::ID,
+                "papik_regular_user_required");
+        auto chat = co_await telegram.sendQueryWithResult(
+            td::td_api::make_object<td::td_api::createPrivateChat>(papikId, false));
+        require(chat->id_ > 0 && chat->type_
+                    && chat->type_->get_id() == td::td_api::chatTypePrivate::ID
+                    && static_cast<const td::td_api::chatTypePrivate&>(*chat->type_).user_id_ == papikId,
+                "papik_private_chat_required");
+        result.chatId = chat->id_;
+        result.targetVerified = true;
+
+        result.readRequests = 1;
+        receipt.save(result);
+        auto history = co_await telegram.sendQueryWithResult(
+            td::td_api::make_object<td::td_api::getChatHistory>(chat->id_, sentMessageId, -10, 11, false));
+        for (const auto& message : history->messages_) {
+            if (!message || message->id_ <= sentMessageId || message->chat_id_ != chat->id_
+                || message->is_outgoing_ || !message->sender_id_
+                || message->sender_id_->get_id() != td::td_api::messageSenderUser::ID
+                || static_cast<const td::td_api::messageSenderUser&>(*message->sender_id_).user_id_ != papikId
+                || !message->content_ || message->content_->get_id() != td::td_api::messageText::ID) {
+                continue;
+            }
+            const auto& content = static_cast<const td::td_api::messageText&>(*message->content_);
+            if (!content.text_) continue;
+            result.messageId = message->id_;
+            result.replyText = content.text_->text_;
+            result.replyFound = true;
+            break;
+        }
+        require(result.replyFound, "papik_reply_not_found");
+        result.status = "passed";
+    } catch (const SafeFailure& failure) {
+        result.status = "failed_do_not_repeat";
+        result.errorClass = failure.category;
+    } catch (...) {
+        result.status = "failed_do_not_repeat";
         result.errorClass = "telegram_operation_failed_details_redacted";
     }
     try {

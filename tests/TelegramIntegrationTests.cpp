@@ -142,6 +142,155 @@ bool pathAlreadyReserved(const std::string& path) {
     return !error && status.type() != std::filesystem::file_type::not_found;
 }
 
+void runInteractivePapikDm() {
+    const auto& env = live_tests::environment();
+    const auto receiptPath = env.get("KUNI_TEST_TELEGRAM_DM_RECEIPT");
+    static constexpr auto messageText = "Kuni interactive check: direct message delivery test.";
+    ASSERT_TRUE(receiptPath && !receiptPath->empty())
+        << "Papik DM requires an explicit private receipt path";
+    if (config().papikChatId <= 0)
+        FAIL() << "Papik DM requires a positive KUNI_OWNER_CHAT_ID";
+    if (pathAlreadyReserved(*receiptPath))
+        GTEST_SKIP() << "A Papik DM receipt already exists; never repeat the visible message";
+
+    std::unique_ptr<telegram_interactive::PrivateReceipt> receipt;
+    try {
+        receipt = std::make_unique<telegram_interactive::PrivateReceipt>(*receiptPath);
+        telegram_interactive::Result initial;
+        initial.phase = "send_papik_dm";
+        initial.papikId = config().papikChatId;
+        initial.messageText = messageText;
+        receipt->save(initial);
+    } catch (...) {
+        FAIL() << "Papik DM receipt could not be reserved (details redacted)";
+    }
+
+#if !defined(_WIN32)
+    struct rlimit coreLimit {};
+    ASSERT_EQ(::getrlimit(RLIMIT_CORE, &coreLimit), 0);
+    coreLimit.rlim_cur = 0;
+    ASSERT_EQ(::setrlimit(RLIMIT_CORE, &coreLimit), 0);
+#endif
+
+    td::ClientManager::execute(td::td_api::make_object<td::td_api::setLogVerbosityLevel>(0));
+    auto telegram = _new<TelegramClientImpl>(false);
+    telegram_interactive::Result result;
+    bool resultReceived = false;
+    try {
+        live_tests::awaitTelegramAuthorization(*telegram);
+        result = live_tests::await(telegram_interactive::sendPapikDirectMessage(
+            *telegram, config().papikChatId, messageText,
+            live_tests::enabled("KUNI_TEST_TELEGRAM_CONFIRM_SEND_DM"), *receipt),
+            std::chrono::seconds(75));
+        resultReceived = true;
+    } catch (...) {
+        result.phase = "send_papik_dm";
+        result.status = "outcome_unknown_do_not_retry";
+        result.errorClass = "telegram_session_failed_details_redacted";
+        result.papikId = config().papikChatId;
+        result.messageText = messageText;
+    }
+    try {
+        live_tests::await(telegram->close(), std::chrono::seconds(20));
+        result.closeCompleted = true;
+    } catch (...) {
+        result.status = result.sendOutcome == "confirmed" ? "sent_unverified_close" : "outcome_unknown_do_not_retry";
+        result.errorClass = "bounded_close_failed";
+    }
+    if (resultReceived) {
+        if (result.status == "passed" && result.closeCompleted) result.status = "sent";
+        else if (result.sendOutcome == "confirmed") result.status = "sent_unverified_close";
+        try {
+            receipt->save(result);
+        } catch (...) {
+            result.status = "failed_do_not_repeat";
+            result.errorClass = "receipt_write_failed";
+        }
+    }
+    EXPECT_EQ(result.status, "sent") << "details redacted; inspect the private receipt";
+    EXPECT_EQ(result.sendOutcome, "confirmed");
+    EXPECT_EQ(result.sendRequests, 1);
+    EXPECT_EQ(result.mutationRequests, 1);
+    EXPECT_TRUE(result.closeCompleted);
+}
+
+void runInteractivePapikDmRead() {
+    const auto& env = live_tests::environment();
+    const auto sendReceiptPath = env.get("KUNI_TEST_TELEGRAM_DM_RECEIPT");
+    const auto readReceiptPath = env.get("KUNI_TEST_TELEGRAM_DM_READ_RECEIPT");
+    ASSERT_TRUE(sendReceiptPath && !sendReceiptPath->empty()
+                && readReceiptPath && !readReceiptPath->empty())
+        << "Papik DM read requires explicit send and read receipt paths";
+
+    telegram_interactive::VerifiedDmReceipt sent;
+    try {
+        sent = telegram_interactive::readVerifiedDmReceipt(*sendReceiptPath);
+    } catch (...) {
+        FAIL() << "Verified Papik DM receipt rejected (details redacted)";
+    }
+    if (pathAlreadyReserved(*readReceiptPath))
+        GTEST_SKIP() << "A Papik DM read receipt already exists; never repeat the bounded read";
+
+    std::unique_ptr<telegram_interactive::PrivateReceipt> receipt;
+    try {
+        receipt = std::make_unique<telegram_interactive::PrivateReceipt>(*readReceiptPath);
+        telegram_interactive::Result initial;
+        initial.phase = "read_papik_dm";
+        initial.chatId = sent.chatId;
+        initial.papikId = sent.papikId;
+        initial.messageId = sent.messageId;
+        receipt->save(initial);
+    } catch (...) {
+        FAIL() << "Papik DM read receipt could not be reserved (details redacted)";
+    }
+
+#if !defined(_WIN32)
+    struct rlimit coreLimit {};
+    ASSERT_EQ(::getrlimit(RLIMIT_CORE, &coreLimit), 0);
+    coreLimit.rlim_cur = 0;
+    ASSERT_EQ(::setrlimit(RLIMIT_CORE, &coreLimit), 0);
+#endif
+
+    td::ClientManager::execute(td::td_api::make_object<td::td_api::setLogVerbosityLevel>(0));
+    auto telegram = _new<TelegramClientImpl>(false);
+    telegram_interactive::Result result;
+    bool resultReceived = false;
+    try {
+        live_tests::awaitTelegramAuthorization(*telegram);
+        result = live_tests::await(telegram_interactive::readPapikDirectReply(
+            *telegram, sent.papikId, sent.messageId, *receipt), std::chrono::seconds(60));
+        resultReceived = true;
+    } catch (...) {
+        result.phase = "read_papik_dm";
+        result.status = "outcome_unknown_do_not_retry";
+        result.errorClass = "telegram_session_failed_details_redacted";
+        result.papikId = sent.papikId;
+        result.chatId = sent.chatId;
+        result.messageId = sent.messageId;
+    }
+    try {
+        live_tests::await(telegram->close(), std::chrono::seconds(20));
+        result.closeCompleted = true;
+    } catch (...) {
+        result.status = "outcome_unknown_do_not_retry";
+        result.errorClass = "bounded_close_failed";
+    }
+    if (resultReceived) {
+        if (result.status == "passed" && result.closeCompleted) result.status = "read";
+        try {
+            receipt->save(result);
+        } catch (...) {
+            result.status = "failed_do_not_repeat";
+            result.errorClass = "receipt_write_failed";
+        }
+    }
+    EXPECT_EQ(result.status, "read") << "details redacted; inspect the private receipt";
+    EXPECT_TRUE(result.replyFound);
+    EXPECT_TRUE(result.targetVerified);
+    EXPECT_EQ(result.readRequests, 1);
+    EXPECT_TRUE(result.closeCompleted);
+}
+
 void runInteractiveCreateGroup() {
     const auto& env = live_tests::environment();
     const auto receiptPath = env.get("KUNI_TEST_TELEGRAM_GROUP_RECEIPT");
@@ -318,6 +467,22 @@ TEST_F(TelegramIntegration, InteractiveSelfOnlyGroupTextSmoke) {
         GTEST_SKIP() << "Text send requires interactive, mutation, and send-specific confirmation gates";
     }
     runInteractiveSelfOnlyTextSmoke();
+}
+
+TEST_F(TelegramIntegration, InteractivePapikDirectMessage) {
+    if (!live_tests::enabled("KUNI_TEST_TELEGRAM_INTERACTIVE")
+        || !live_tests::enabled("KUNI_TEST_TELEGRAM_MUTATIONS")
+        || !live_tests::enabled("KUNI_TEST_TELEGRAM_CONFIRM_SEND_DM")) {
+        GTEST_SKIP() << "Papik DM requires interactive, mutation, and DM-specific confirmation gates";
+    }
+    runInteractivePapikDm();
+}
+
+TEST_F(TelegramIntegration, InteractivePapikDirectMessageRead) {
+    if (!live_tests::enabled("KUNI_TEST_TELEGRAM_INTERACTIVE")) {
+        GTEST_SKIP() << "Papik DM read requires KUNI_TEST_TELEGRAM_INTERACTIVE=1";
+    }
+    runInteractivePapikDmRead();
 }
 
 namespace {

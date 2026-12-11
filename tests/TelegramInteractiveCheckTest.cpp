@@ -98,7 +98,7 @@ TdObject successfulGroupInfo(std::vector<int64_t> ids = {100}) {
 }
 
 td::td_api::object_ptr<message> sentTextMessage(int64_t messageId, int64_t chatId,
-                                                std::string_view text, bool pending) {
+                                                 std::string_view text, bool pending) {
     auto result = make_object<message>();
     result->id_ = messageId;
     result->chat_id_ = chatId;
@@ -108,6 +108,34 @@ td::td_api::object_ptr<message> sentTextMessage(int64_t messageId, int64_t chatI
     content.text_ = make_object<formattedText>();
     content.text_->text_ = text;
     if (pending) result->sending_state_ = make_object<messageSendingStatePending>();
+    return result;
+}
+
+TdObject successfulPapikUser(int64_t id = 200, int64_t paidMessageStars = 0) {
+    auto result = make_object<user>();
+    result->id_ = id;
+    result->type_ = make_object<userTypeRegular>();
+    result->paid_message_star_count_ = paidMessageStars;
+    return result;
+}
+
+TdObject successfulPrivateChat(int64_t userId = 200) {
+    auto result = make_object<chat>();
+    result->id_ = userId;
+    result->title_ = "Papik";
+    result->type_ = make_object<chatTypePrivate>();
+    static_cast<chatTypePrivate&>(*result->type_).user_id_ = userId;
+    return result;
+}
+
+TdObject successfulReplyHistory(int64_t chatId = 200, int64_t sentMessageId = 700,
+                                int64_t papikId = 200,
+                                std::string_view replyText = "Papik reply fixture") {
+    auto result = make_object<messages>();
+    auto reply = sentTextMessage(sentMessageId + 1, chatId, replyText, false);
+    reply->is_outgoing_ = false;
+    reply->sender_id_ = make_object<messageSenderUser>(papikId);
+    result->messages_.push_back(std::move(reply));
     return result;
 }
 
@@ -404,6 +432,180 @@ TEST(TelegramInteractiveCheck, GroupTextSmokeFlushesReceiptAndWaitsForExactSendS
     EXPECT_FALSE(telegram.unexpectedRequest);
 }
 
+TEST(TelegramInteractiveCheck, PapikDmVerifiesRegularPrivateTargetAndMatchesTemporarySendId) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), getUser::ID);
+        EXPECT_EQ(static_cast<const getUser&>(function).user_id_, 200);
+        co_return successfulPapikUser();
+    });
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), createPrivateChat::ID);
+        const auto& request = static_cast<const createPrivateChat&>(function);
+        EXPECT_EQ(request.user_id_, 200);
+        EXPECT_FALSE(request.force_);
+        co_return successfulPrivateChat();
+    });
+    telegram.steps.emplace_back([&telegram, &receipt](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), sendMessage::ID);
+        const auto& request = static_cast<const sendMessage&>(function);
+        EXPECT_EQ(request.chat_id_, 200);
+        if (!request.options_) co_return make_object<error>(500, "missing message options fixture");
+        EXPECT_EQ(request.options_->paid_message_star_count_, 0);
+        EXPECT_FALSE(request.options_->allow_paid_broadcast_);
+        if (!request.input_message_content_
+            || request.input_message_content_->get_id() != inputMessageText::ID)
+            co_return make_object<error>(500, "missing input text fixture");
+        const auto& content = static_cast<const inputMessageText&>(*request.input_message_content_);
+        if (!content.text_) co_return make_object<error>(500, "missing formatted text fixture");
+        EXPECT_EQ(content.text_->text_, "Kuni interactive check: direct message delivery test.");
+        if (!content.link_preview_options_)
+            co_return make_object<error>(500, "missing link preview fixture");
+        EXPECT_TRUE(content.link_preview_options_->is_disabled_);
+        EXPECT_GE(receipt.states.size(), 2U);
+        EXPECT_EQ(receipt.states.back().status, "pending");
+        EXPECT_EQ(receipt.states.back().sendOutcome, "unknown");
+        EXPECT_EQ(receipt.states.back().sendRequests, 1);
+
+        auto update = make_object<updateMessageSendSucceeded>();
+        update->message_ = sentTextMessage(701, 200,
+                                            "Kuni interactive check: direct message delivery test.", false);
+        update->old_message_id_ = 700;
+        telegram.emitEvent(std::move(update));
+        co_return sentTextMessage(700, 200,
+                                   "Kuni interactive check: direct message delivery test.", true);
+    });
+
+    const auto result = util::await_synchronously(sendPapikDirectMessage(
+        telegram, 200, "Kuni interactive check: direct message delivery test.", true, receipt));
+
+    EXPECT_EQ(result.status, "passed");
+    EXPECT_EQ(result.sendOutcome, "confirmed");
+    EXPECT_EQ(result.sendRequests, 1);
+    EXPECT_EQ(result.mutationRequests, 1);
+    EXPECT_EQ(result.chatId, 200);
+    EXPECT_EQ(result.messageId, 701);
+    EXPECT_TRUE(result.rolesDistinct);
+    EXPECT_TRUE(result.targetVerified);
+    EXPECT_EQ(telegram.requests, 3);
+    EXPECT_FALSE(telegram.unexpectedRequest);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
+TEST(TelegramInteractiveCheck, PapikDmRequiresExplicitConfirmationBeforeTargetLookup) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+
+    const auto result = util::await_synchronously(sendPapikDirectMessage(
+        telegram, 200, "Kuni interactive check: direct message delivery test.", false, receipt));
+
+    EXPECT_EQ(result.status, "failed_do_not_repeat");
+    EXPECT_EQ(result.errorClass, "explicit_dm_confirmation_required");
+    EXPECT_EQ(result.sendRequests, 0);
+    EXPECT_EQ(result.mutationRequests, 0);
+    EXPECT_EQ(telegram.requests, 0);
+}
+
+TEST(TelegramInteractiveCheck, PapikDmRefusesPaidMessagesBeforePrivateChatOrSend) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), getUser::ID);
+        co_return successfulPapikUser(200, 1);
+    });
+
+    const auto result = util::await_synchronously(sendPapikDirectMessage(
+        telegram, 200, "Kuni interactive check: direct message delivery test.", true, receipt));
+
+    EXPECT_EQ(result.status, "failed_do_not_repeat");
+    EXPECT_EQ(result.errorClass, "paid_message_required");
+    EXPECT_EQ(result.sendRequests, 0);
+    EXPECT_EQ(result.mutationRequests, 0);
+    EXPECT_EQ(telegram.requests, 1);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
+TEST(TelegramInteractiveCheck, PapikDmRefusesNonPrivateTargetBeforeSend) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+    telegram.steps.emplace_back([](Function&) -> AFuture<TdObject> {
+        co_return successfulPapikUser();
+    });
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), createPrivateChat::ID);
+        co_return successfulChat(200, "not a private chat");
+    });
+
+    const auto result = util::await_synchronously(sendPapikDirectMessage(
+        telegram, 200, "Kuni interactive check: direct message delivery test.", true, receipt));
+
+    EXPECT_EQ(result.status, "failed_do_not_repeat");
+    EXPECT_EQ(result.errorClass, "papik_private_chat_required");
+    EXPECT_EQ(result.sendRequests, 0);
+    EXPECT_EQ(result.mutationRequests, 0);
+    EXPECT_EQ(telegram.requests, 2);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
+TEST(TelegramInteractiveCheck, PapikDmPendingReceiptFailurePreventsSend) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+    receipt.failPending = true;
+    telegram.steps.emplace_back([](Function&) -> AFuture<TdObject> {
+        co_return successfulPapikUser();
+    });
+    telegram.steps.emplace_back([](Function&) -> AFuture<TdObject> {
+        co_return successfulPrivateChat();
+    });
+
+    const auto result = util::await_synchronously(sendPapikDirectMessage(
+        telegram, 200, "Kuni interactive check: direct message delivery test.", true, receipt));
+
+    EXPECT_EQ(result.status, "failed_do_not_repeat");
+    EXPECT_EQ(result.errorClass, "receipt_write_failed");
+    EXPECT_EQ(result.sendOutcome, "not_sent");
+    EXPECT_EQ(result.sendRequests, 0);
+    EXPECT_EQ(result.mutationRequests, 0);
+    EXPECT_EQ(telegram.requests, 2);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
+TEST(TelegramInteractiveCheck, PapikDmReadAcceptsOnlyIncomingReplyAfterSentMessage) {
+    ScriptedTelegram telegram;
+    MemoryReceipt receipt;
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), getUser::ID);
+        co_return successfulPapikUser();
+    });
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), createPrivateChat::ID);
+        co_return successfulPrivateChat();
+    });
+    telegram.steps.emplace_back([](Function& function) -> AFuture<TdObject> {
+        EXPECT_EQ(function.get_id(), getChatHistory::ID);
+        const auto& request = static_cast<const getChatHistory&>(function);
+        EXPECT_EQ(request.chat_id_, 200);
+        EXPECT_EQ(request.from_message_id_, 700);
+        EXPECT_EQ(request.offset_, -10);
+        EXPECT_EQ(request.limit_, 11);
+        EXPECT_FALSE(request.only_local_);
+        co_return successfulReplyHistory();
+    });
+
+    const auto result = util::await_synchronously(readPapikDirectReply(telegram, 200, 700, receipt));
+
+    EXPECT_EQ(result.status, "passed");
+    EXPECT_TRUE(result.replyFound);
+    EXPECT_EQ(result.replyText, "Papik reply fixture");
+    EXPECT_TRUE(result.targetVerified);
+    EXPECT_EQ(result.readRequests, 1);
+    EXPECT_EQ(result.messageId, 701);
+    EXPECT_EQ(telegram.requests, 3);
+    EXPECT_FALSE(telegram.unexpectedRequest);
+    EXPECT_TRUE(telegram.steps.empty());
+}
+
 TEST(TelegramInteractiveCheck, GroupTextSmokeRejectsMultipleMembersBeforeSend) {
     ScriptedTelegram telegram;
     MemoryReceipt receipt;
@@ -500,6 +702,31 @@ TEST(TelegramInteractiveCheck, PrivateReceiptWritesAGroupReceiptAcceptedByTheVer
     const auto verified = readVerifiedGroupReceipt(path);
     EXPECT_EQ(verified.chatId, -500);
     EXPECT_EQ(verified.title, "Kuni interactive test");
+}
+
+TEST(TelegramInteractiveCheck, VerifiedDmReceiptAcceptsOnlyConfirmedOneShotSchema) {
+    TemporaryDirectory directory;
+    const auto path = directory.path / "dm.receipt";
+    {
+        std::ofstream output(path);
+        output << R"({"status":"sent","send_outcome":"confirmed","send_requests_sent":1,"mutation_requests":1,"close_completed":true,"chat_id":200,"papik_id":200,"message_id":700})";
+    }
+    ::chmod(path.c_str(), 0600);
+    const auto verified = readVerifiedDmReceipt(path);
+    EXPECT_EQ(verified.chatId, 200);
+    EXPECT_EQ(verified.papikId, 200);
+    EXPECT_EQ(verified.messageId, 700);
+}
+
+TEST(TelegramInteractiveCheck, UnconfirmedDmReceiptIsRefusedForRead) {
+    TemporaryDirectory directory;
+    const auto path = directory.path / "dm-rejected.receipt";
+    {
+        std::ofstream output(path);
+        output << R"({"status":"sent_unverified_close","send_outcome":"confirmed","send_requests_sent":1,"mutation_requests":1,"close_completed":false,"chat_id":200,"papik_id":200,"message_id":700})";
+    }
+    ::chmod(path.c_str(), 0600);
+    EXPECT_THROW(readVerifiedDmReceipt(path), std::exception);
 }
 #endif
 

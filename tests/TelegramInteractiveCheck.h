@@ -8,7 +8,7 @@
 
 namespace telegram_interactive {
 
-enum class Phase { Inspect, AddPapik, CreateGroup, SendGroupText };
+enum class Phase { Inspect, AddPapik, CreateGroup, SendGroupText, SendPapikDm, ReadPapikDm };
 
 struct Result {
     std::string phase;
@@ -19,7 +19,9 @@ struct Result {
     std::string sendOutcome = "not_sent";
     std::string title;
     std::string messageText;
+    std::string replyText;
     int64_t groupId = 0;
+    int64_t chatId = 0;
     int64_t papikId = 0;
     int64_t kuniId = 0;
     int64_t messageId = 0;
@@ -27,10 +29,13 @@ struct Result {
     int mutationRequests = 0;
     int createRequests = 0;
     int sendRequests = 0;
+    int readRequests = 0;
     bool rolesDistinct = false;
     bool groupVerified = false;
+    bool targetVerified = false;
     bool selfOnlyVerified = false;
     bool papikIsMember = false;
+    bool replyFound = false;
     bool closeCompleted = false;
 };
 
@@ -62,6 +67,14 @@ struct VerifiedGroupReceipt {
 
 VerifiedGroupReceipt readVerifiedGroupReceipt(const std::filesystem::path& path);
 
+struct VerifiedDmReceipt {
+    int64_t chatId;
+    int64_t papikId;
+    int64_t messageId;
+};
+
+VerifiedDmReceipt readVerifiedDmReceipt(const std::filesystem::path& path);
+
 AFuture<Result> run(ITelegramClient& telegram, int64_t groupId, int64_t papikId,
                     Phase phase, bool explicitlyConfirmed, ReceiptSink& receipt);
 
@@ -71,5 +84,12 @@ AFuture<Result> createSelfOnlyGroup(ITelegramClient& telegram, std::string title
 AFuture<Result> sendSelfOnlyGroupText(ITelegramClient& telegram, int64_t groupId,
                                       std::string title, std::string text,
                                       bool explicitlyConfirmed, ReceiptSink& receipt);
+
+AFuture<Result> sendPapikDirectMessage(ITelegramClient& telegram, int64_t papikId,
+                                       std::string text, bool explicitlyConfirmed,
+                                       ReceiptSink& receipt);
+
+AFuture<Result> readPapikDirectReply(ITelegramClient& telegram, int64_t papikId,
+                                     int64_t sentMessageId, ReceiptSink& receipt);
 
 } // namespace telegram_interactive

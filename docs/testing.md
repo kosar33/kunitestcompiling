@@ -205,6 +205,58 @@ The live add example is not a retry instruction: the already-rejected invitation
 attempt has a retained receipt and must not be repeated until its failure is
 understood and a new operation is explicitly authorized.
 
+### One-shot Papik direct message (C++/TDLib)
+
+`InteractivePapikDirectMessage` is a separate, explicitly gated one-message
+mutation. It uses `TelegramClientImpl(false)` and the positive `KUNI_OWNER_CHAT_ID`
+as the Papik user ID; it never uses the basic test-group ID. Before sending, the
+helper reads only that exact user, requires `userTypeRegular`, rejects a positive
+`paid_message_star_count`, resolves `createPrivateChat(..., force=false)`, and
+requires a private chat whose `user_id` is exactly Papik. It constructs a fixed
+text message with link previews disabled and zero paid-message stars. No resend,
+album, media, provider, chat enumeration, or other target is attempted.
+
+The receipt is reserved before opening TDLib and records a pending/unknown-send
+state before the single `sendMessage`. Existing receipts block repeats; a new
+filename is not a retry mechanism. TDLib's send-success/failure update carries
+an `old_message_id` that can differ from the final message ID, so the C++ helper
+matches either the temporary ID or the returned message ID and persists the final
+ID. A failure, timeout, or uncertain close remains non-retryable. Raw TDLib error
+text and private IDs remain outside public test output.
+
+Offline fixtures cover the regular/private target checks, paid-message refusal,
+explicit confirmation gate, pending-receipt failure, exact request options, the
+temporary-to-final send-ID transition, and the bounded incoming-reply filter.
+This is local proof of request shape and receipt ordering, not proof of a live
+Telegram delivery.
+
+```sh
+# One fixed DM, only when its dedicated receipt is absent and the user explicitly
+# authorizes this exact bounded action. Never replace an existing receipt.
+KUNI_ENV_FILE=/private/kuni/live.env \
+KUNI_TEST_TELEGRAM=1 KUNI_TEST_TELEGRAM_INTERACTIVE=1 \
+KUNI_TEST_TELEGRAM_MUTATIONS=1 KUNI_TEST_TELEGRAM_CONFIRM_SEND_DM=1 \
+KUNI_TEST_TELEGRAM_DM_RECEIPT=/private/kuni/papik-dm-once.json \
+build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractivePapikDirectMessage'
+```
+
+After Papik has replied, `InteractivePapikDirectMessageRead` performs a separate
+read-only check. It reads the already-confirmed DM receipt, resolves only that
+same private chat, and requests at most 11 history messages around the sent
+message ID (`offset=-10`, `limit=11`). It accepts only a newer incoming text
+message whose sender is the exact Papik user; it does not enumerate chats,
+fetch unrelated history, send anything, mark messages read, or call a provider.
+The read receipt is separate and mode 0600. The reply text is kept only in that
+private receipt; test output reports only the bounded verdict.
+
+```sh
+KUNI_ENV_FILE=/private/kuni/live.env \
+KUNI_TEST_TELEGRAM=1 KUNI_TEST_TELEGRAM_INTERACTIVE=1 \
+KUNI_TEST_TELEGRAM_DM_RECEIPT=/private/kuni/papik-dm-once.json \
+KUNI_TEST_TELEGRAM_DM_READ_RECEIPT=/private/kuni/papik-dm-read-once.json \
+build/release/bin/Tests --gtest_filter='TelegramIntegration.InteractivePapikDirectMessageRead'
+```
+
 ## Presets and local commands
 
 Presets use Ninja and put each mode in a separate `build/<preset>` directory:

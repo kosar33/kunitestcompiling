@@ -247,6 +247,7 @@ TEST(TelegramInteractiveCheck, AddFlushesReceiptBeforeOneExactInviteAndVerifiesM
     EXPECT_EQ(result.status, "passed");
     EXPECT_EQ(result.addOutcome, "added_and_verified");
     EXPECT_TRUE(result.papikIsMember);
+    EXPECT_FALSE(result.selfOnlyVerified);
     EXPECT_EQ(result.memberCount, 2);
     EXPECT_EQ(result.mutationRequests, 1);
     EXPECT_EQ(telegram.requests, 5);

@@ -485,6 +485,7 @@ AFuture<Result> run(ITelegramClient& telegram, int64_t groupId, int64_t papikId,
                     "added_member_verification_failed");
             result.papikIsMember = true;
             result.memberCount = 2;
+            result.selfOnlyVerified = false;
             result.addOutcome = "added_and_verified";
         } else if (phase == Phase::AddPapik) {
             result.addOutcome = "already_member_no_request";

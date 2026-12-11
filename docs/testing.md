@@ -134,6 +134,15 @@ receipt. Offline fake-transport tests exercise gates, schema, pending ordering,
 unknown outcomes, membership rejection and bounded close; they do not prove live
 account/network availability or power-loss durability on every filesystem.
 
+`telegram_group_text_smoke.py` is a separate one-shot live text smoke for the
+same previously verified self-only group. It rechecks group type, title, creator,
+and sole-member status immediately before sending, then waits for TDLib send-success
+confirmation. It never reads or uses `KUNI_OWNER_CHAT_ID`, does not enumerate chats,
+and stores a separate private mode-0600 receipt before sending. Any existing receipt,
+including an unknown outcome, blocks retry. Use only after the account owner explicitly
+requests a visible message; the message remains in Telegram for the owner to see.
+Its offline tests use a fake transport and send nothing.
+
 ## Presets and local commands
 
 Presets use Ninja and put each mode in a separate `build/<preset>` directory:

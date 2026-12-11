@@ -5,6 +5,7 @@
 #include "TelegramClientImpl.h"
 
 #include "config.h"
+#include "AuthenticationError.h"
 #include "AUI/Common/ATimer.h"
 #include "AUI/Util/kAUI.h"
 #include <iostream>
@@ -195,7 +196,13 @@ void TelegramClientImpl::submitAuthentication(
         if (mClosing || !mAuthenticationPending || generation != mAuthorizationGeneration) co_return;
         auto response = co_await sendQuery(makeRequest(std::move(value)));
         if (response->get_id() == td::td_api::error::ID && generation == mAuthorizationGeneration && !mClosing && mAuthenticationPending) {
-            ALogger::err(LOG_TAG) << "[Authentication] request rejected (details redacted)";
+            const auto& error = static_cast<const td::td_api::error&>(*response);
+            const auto classification = telegram_auth::classifyAuthenticationError(error.code_, error.message_);
+            ALogger::err(LOG_TAG) << "[Authentication] " << classification.safeDescription();
+            if (!classification.retryable) {
+                failAuthentication("Telegram authentication rejected (details redacted)");
+                co_return;
+            }
             requestAuthentication(prompt, variable, makeRequest);
         }
     }(std::move(input));

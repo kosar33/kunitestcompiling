@@ -53,6 +53,10 @@ Telegram code and optional cloud password. Secret prompts disable terminal echo.
 one-time code in Git or a chat transcript. Without that opt-in, phone/code/password must already be
 in the private environment or the test fails closed. `AuthenticatesReadOnlyAndClosesCleanly` is a
 read-only account connectivity check that does not fetch chats/messages or send anything.
+Authentication server errors are reduced to fixed allowlisted categories; raw server text,
+phone numbers, codes, and passwords are never logged. Client-update, rejected-app-credential,
+account-block, signup-policy, and flood-limit responses stop the flow instead of repeatedly
+prompting. Unknown responses remain redacted and retain the existing bounded retry prompt.
 `PostMessage` additionally requires
 `KUNI_TEST_TELEGRAM_MUTATIONS=1` and an explicit nonzero `KUNI_OWNER_CHAT_ID`;
 it never uses the default owner ID as a mutation target. The read-only

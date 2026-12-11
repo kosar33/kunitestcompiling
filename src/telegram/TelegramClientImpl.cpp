@@ -299,8 +299,13 @@ void TelegramClientImpl::commonHandler(td::tl::unique_ptr<td::td_api::Object> ob
                         parameters->application_version_ = AUI_PP_STRINGIZE(AUI_CMAKE_PROJECT_VERSION);
                         mAuthRequests << [this](auto parameters) -> AFuture<> {
                             auto response = co_await sendQuery(std::move(parameters));
-                            if (response->get_id() == td::td_api::error::ID)
+                            if (response->get_id() == td::td_api::error::ID) {
+                                const auto& error = static_cast<const td::td_api::error&>(*response);
+                                const auto classification =
+                                    telegram_auth::classifyAuthenticationError(error.code_, error.message_);
+                                ALogger::err(LOG_TAG) << "[Authentication] " << classification.safeDescription();
                                 failAuthentication("TDLib initialization failed (credentials and directory details redacted)");
+                            }
                         }(std::move(parameters));
                         if (!config().telegramProxyServer.empty()) {
                             td::td_api::object_ptr<td::td_api::ProxyType> type;

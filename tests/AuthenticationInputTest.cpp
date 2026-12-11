@@ -48,6 +48,15 @@ TEST(AuthenticationError, InvalidApplicationCredentialsAreTerminal) {
     EXPECT_FALSE(telegram_auth::classifyAuthenticationError(400, "API_ID_INVALID").retryable);
 }
 
+TEST(AuthenticationError, AccountAndSignupPoliciesAreTerminal) {
+    const auto login = telegram_auth::classifyAuthenticationError(400, "PHONE_NUMBER_BANNED");
+    EXPECT_EQ(login.kind, telegram_auth::AuthenticationErrorKind::LoginNotAllowed);
+    EXPECT_FALSE(login.retryable);
+    const auto signup = telegram_auth::classifyAuthenticationError(400, "PHONE_NUMBER_APP_SIGNUP_FORBIDDEN");
+    EXPECT_EQ(signup.kind, telegram_auth::AuthenticationErrorKind::SignupNotAllowed);
+    EXPECT_FALSE(signup.retryable);
+}
+
 TEST(AuthenticationError, RateLimitsAreClassifiedAndNeverRetried) {
     for (const auto error : {
              telegram_auth::classifyAuthenticationError(400, "PHONE_NUMBER_FLOOD"),

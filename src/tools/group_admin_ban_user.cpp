@@ -20,9 +20,12 @@ OpenAITools::Tool tools::groupAdminBanUser(_<ITelegramClient> telegram, _<td::td
             .properties = {
                 {"user_id", {.type = "integer", .description = "ID of the user to remove. Can be acquired from sender_id."}},
             },
-            .required = {"user_id" },
+        .required = {"user_id" },
         },
         .handler = [telegram = std::move(telegram), chat = std::move(chat)](OpenAITools::Ctx ctx) -> AFuture<AString> {
+            if (!chat->type_ || chat->type_->get_id() != td::td_api::chatTypeSupergroup::ID) {
+                co_return "Error: permanent group bans require a supergroup; a basic-group ban only removes the member and cannot prevent rejoining.";
+            }
             if (ctx.args.contains("chat_id")) {
                 if (ctx.args["chat_id"].asLongInt() != chat->id_) {
                     co_return "Error: you can't ban users from other chats. Open them first. You are currently in chat \"{}\""_format(chat->title_);

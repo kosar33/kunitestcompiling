@@ -167,9 +167,12 @@ the existing positive `KUNI_OWNER_CHAT_ID`, a private existing group-creation
 receipt, and a private receipt prefix. The test derives the group ID from that
 mode-0600 creation receipt and compares the live TDLib result to it. It never
 enumerates chats, calls `getUser`, sends a message, or changes moderation status.
-The existing group is basic; ban/unban/promote coverage requires a separately
-authorized supergroup scenario. Provider/media testing remains independent and
-requires runtime endpoint/model/key plus explicit request bounds.
+The existing group is basic. The `group_admin_ban_user` tool therefore refuses
+to present its permanent-ban semantics for that chat type: TDLib's basic-group
+`banChatMember` operation only removes the member and ignores the ban duration,
+so a separately authorized supergroup is required for actual ban/unban/promote
+coverage. Provider/media testing remains independent and requires runtime
+endpoint/model/key plus explicit request bounds.
 
 The interactive operation receipt is exclusive, owner-only mode 0600, and records
 private IDs outside public test output. It is reserved before TDLib is opened; a

@@ -153,7 +153,8 @@ Telegram. The live phase is explicitly gated and has two modes:
 
 * `InteractiveParticipantInspect` checks that the authenticated Kuni ID differs
   from `KUNI_OWNER_CHAT_ID`, reads only the specified group, verifies its title,
-  basic-group type, creator, active membership, and exact member list. It sends no
+  basic-group type, creator, active membership, and exact member list, and records
+  whether that list is exactly the Kuni account (`self_only_verified`). It sends no
   mutation.
 * `InteractiveParticipantAddPapik` additionally requires both
   `KUNI_TEST_TELEGRAM_MUTATIONS=1` and

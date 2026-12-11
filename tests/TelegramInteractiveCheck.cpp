@@ -455,6 +455,7 @@ AFuture<Result> run(ITelegramClient& telegram, int64_t groupId, int64_t papikId,
         result.memberCount = static_cast<int>(members.size());
         result.groupVerified = true;
         result.papikIsMember = std::binary_search(members.begin(), members.end(), papikId);
+        result.selfOnlyVerified = members.size() == 1 && members.front() == result.kuniId;
         receipt.save(result);
 
         if (phase == Phase::AddPapik && !result.papikIsMember) {

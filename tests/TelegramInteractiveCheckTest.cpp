@@ -161,6 +161,7 @@ TEST(TelegramInteractiveCheck, InspectChecksRolesAndExactGroupWithoutMutation) {
     EXPECT_EQ(result.status, "passed");
     EXPECT_TRUE(result.rolesDistinct);
     EXPECT_TRUE(result.groupVerified);
+    EXPECT_TRUE(result.selfOnlyVerified);
     EXPECT_FALSE(result.papikIsMember);
     EXPECT_EQ(result.memberCount, 1);
     EXPECT_EQ(result.mutationRequests, 0);

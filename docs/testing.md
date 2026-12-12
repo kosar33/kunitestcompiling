@@ -63,6 +63,11 @@ it never uses the default owner ID as a mutation target. The read-only
 `GiftMessage` test requires `KUNI_TEST_TELEGRAM_CHAT_ID` and
 `KUNI_TEST_TELEGRAM_MESSAGE_ID` pointing to an accessible gift message. Exact gift
 formatting is checked separately with local TDLib objects and strict mocks.
+The shared C++ `util::telegramPostMessage` path explicitly attaches
+`messageSendOptions` with zero paid-message stars and paid broadcasts disabled
+for text, photo, and voice-note sends. `PostMessageTest` verifies that boundary
+with the checked-in audio fixture and a strict `sendMessage` mock; this is an
+offline request-shape proof, not a live media delivery check.
 
 The optional `kuni.telegram-availability` test is not a TDLib authentication
 test and does not prove that an account can log in. With

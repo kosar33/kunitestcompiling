@@ -24,6 +24,9 @@ AFuture<td::td_api::object_ptr<td::td_api::message>> util::telegramPostMessage(
     co_return co_await telegram.sendQueryWithResult([&] {
         auto msg = td::td_api::make_object<td::td_api::sendMessage>();
         msg->chat_id_ = chatId;
+        msg->options_ = td::td_api::make_object<td::td_api::messageSendOptions>();
+        msg->options_->paid_message_star_count_ = 0;
+        msg->options_->allow_paid_broadcast_ = false;
         msg->input_message_content_ = [&]() -> td::td_api::object_ptr<td::td_api::InputMessageContent> {
             if (photo) {
                 auto content = td::td_api::make_object<td::td_api::inputMessagePhoto>();

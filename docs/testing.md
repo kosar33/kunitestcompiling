@@ -65,9 +65,11 @@ it never uses the default owner ID as a mutation target. The read-only
 formatting is checked separately with local TDLib objects and strict mocks.
 The shared C++ `util::telegramPostMessage` path explicitly attaches
 `messageSendOptions` with zero paid-message stars and paid broadcasts disabled
-for text, photo, and voice-note sends. `PostMessageTest` verifies that boundary
-with the checked-in audio fixture and a strict `sendMessage` mock; this is an
-offline request-shape proof, not a live media delivery check.
+for text, photo, and voice-note sends. `PostMessageTest` verifies the photo and
+voice-note request shapes through strict `sendMessage` mocks (using the checked-in
+JPEG and audio fixtures); the photo regression also removes the temporary JPEG
+written by the sender. These are offline request-shape proofs, not live media
+delivery checks.
 
 The optional `kuni.telegram-availability` test is not a TDLib authentication
 test and does not prove that an account can log in. With
